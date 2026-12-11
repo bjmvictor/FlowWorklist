@@ -11,16 +11,18 @@
     "password": "<DB_PASSWORD>",
     "dsn": "<DB_HOST>:3306/<DB_NAME>",
     "oracle_client_lib_dir": "",
-    "query": "SELECT * FROM ..."
+    "query": "SELECT * FROM ...",
+    "cache_seconds": 10
   },
   "ui": {
     "language": "en"
   },
   "runtime": {
-    "autostart_services": false,
+    "autostart_services": true,
     "ui_host": "127.0.0.1",
     "ui_port": 5000,
-    "debug": false
+    "debug": false,
+    "watchdog_interval_seconds": 30
   },
   "mpps": {
     "enabled": false,

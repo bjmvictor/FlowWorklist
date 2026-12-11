@@ -1,5 +1,7 @@
 import argparse
+import functools
 import os
+import threading
 import sys
 import subprocess
 import time
@@ -108,23 +110,75 @@ MPPS_LOCK = INSTANCE_DIR / "mpps.lock"
 MPPS_STATE = INSTANCE_DIR / "mpps_state.json"
 PRINTER_PID = INSTANCE_DIR / "printer.pid"
 PRINTER_LOCK = INSTANCE_DIR / "printer.lock"
+DESIRED_STATE = INSTANCE_DIR / "desired_state.json"
+
+# Start/stop/watchdog of child services are serialized inside one process
+# (the web UI runs requests and the watchdog in different threads).
+_CONTROL_LOCK = threading.RLock()
+
+
+def _serialized(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _CONTROL_LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
+
+
+def _read_desired_state() -> dict:
+    try:
+        data = json.loads(DESIRED_STATE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _set_desired(component: str, running: bool) -> None:
+    """Persist what the operator asked for, so the watchdog never revives a
+    service that was stopped on purpose (from the UI or the CLI)."""
+    state = _read_desired_state()
+    state[component] = bool(running)
+    tmp = DESIRED_STATE.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        tmp.replace(DESIRED_STATE)
+    except Exception as exc:
+        print(f"[WARNING] Could not persist desired state for {component}: {exc}")
+
+
+def desired_running(component: str) -> bool:
+    return bool(_read_desired_state().get(component))
 PRINTER_STATE = INSTANCE_DIR / "printer_state.json"
 
 
-def _find_pids_by_id(script_name: str, instance_id: str) -> list[int]:
-    """Find PIDs of processes running given script tagged with instance-id.
+# Source runs look like "python .../mwl_service.py --instance-id X"; the packaged
+# build runs every component from one executable: "FlowWorklist.exe --role mwl ...".
+_PROCESS_MARKERS = {
+    "app": ("webui/app.py", "--role app"),
+    "mwl_service": ("mwl_service.py", "--role mwl"),
+    "mpps_service": ("mpps_service.py", "--role mpps"),
+}
 
-    We match by presence of script name and the token '--instance-id' and the
-    instance_id anywhere in the command line.
-    """
+
+def _process_markers(script_name: str) -> tuple:
+    stem = Path(script_name).stem.lower()
+    return _PROCESS_MARKERS.get(stem, (script_name.lower(), stem))
+
+
+def _cmdline_matches(cmdline: str, script_name: str) -> bool:
+    """True when a command line belongs to the given FlowWorklist component."""
+    cl = (cmdline or "").lower().replace("\\", "/")
+    return any(marker in cl for marker in _process_markers(script_name))
+
+
+def _find_pids_by_id(script_name: str, instance_id: str) -> list[int]:
+    """Find PIDs of processes running the given component tagged with instance-id."""
     pids: list[int] = []
     try:
         for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
             try:
-                cmdline_list = proc.info.get('cmdline') or []
-                cmd = ' '.join(cmdline_list).lower()
-                marker = Path(script_name).stem.lower()
-                if marker in cmd and '--instance-id' in cmd and instance_id.lower() in cmd:
+                cmd = ' '.join(proc.info.get('cmdline') or []).lower()
+                if _cmdline_matches(cmd, script_name) and '--instance-id' in cmd and instance_id.lower() in cmd:
                     pids.append(proc.info['pid'])
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
@@ -151,9 +205,7 @@ def _is_process_alive(pid: int, cmdline_match: str = None) -> bool:
         # Additional validation: check command line if specified
         if cmdline_match:
             try:
-                cmdline = ' '.join(proc.cmdline()).lower()
-                needle = cmdline_match.lower()
-                if needle not in cmdline and Path(needle).stem not in cmdline:
+                if not _cmdline_matches(' '.join(proc.cmdline()), cmdline_match):
                     return False
             except (psutil.AccessDenied, psutil.NoSuchProcess):
                 # If we can't access cmdline but process exists, assume it's valid
@@ -206,12 +258,20 @@ def startapp():
             print(f"Use 'flow stop app' to stop it first.")
             return
     
-    app_script = ROOT / "webui" / "app.py"
-    if not app_script.exists():
-        print("App entrypoint not found: webui/app.py")
+    packaged_app = bundled_executable("FlowWorklist")
+    app_script = CODE_ROOT / "webui" / "app.py"
+    if packaged_app:
+        args = [str(packaged_app), '--role', 'app', '--instance-id', iid]
+    elif app_script.exists():
+        args = [_venv_python(), str(app_script), '--instance-id', iid]
+    else:
+        print(f"App entrypoint not found: {app_script}")
         return
 
-    python_path = _venv_python()
+    runtime_cfg = _load_config_file().get("runtime") or {}
+    ui_port = os.environ.get("FLOWWORKLIST_UI_PORT") or runtime_cfg.get("ui_port") or 5000
+    url = f"http://127.0.0.1:{ui_port}"
+
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
 
@@ -220,7 +280,7 @@ def startapp():
         creationflags = subprocess.CREATE_NO_WINDOW
 
     proc = subprocess.Popen(
-        [python_path, str(app_script), '--instance-id', iid],
+        args,
         cwd=str(ROOT),
         env=env,
         stdout=subprocess.DEVNULL,
@@ -231,7 +291,7 @@ def startapp():
     # Write both PID file and lock file
     try:
         APP_PID.write_text(str(proc.pid))
-        _write_lock_file(APP_LOCK, proc.pid, {'type': 'app', 'url': 'http://127.0.0.1:5000', 'instance_id': iid})
+        _write_lock_file(APP_LOCK, proc.pid, {'type': 'app', 'url': url, 'instance_id': iid})
         print(f"[OK] App started successfully (PID {proc.pid})")
     except Exception as e:
         print(f"[WARNING] App started but could not write lock files: {e}")
@@ -249,7 +309,6 @@ def startapp():
     
     # Open browser
     import webbrowser
-    url = "http://127.0.0.1:5000"
     try:
         webbrowser.open(url)
         print(f"[OK] Browser opened at {url}")
@@ -268,7 +327,7 @@ def stopapp():
         for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
             try:
                 cmdline = ' '.join(proc.info['cmdline']).lower() if proc.info['cmdline'] else ''
-                if 'app.py' in cmdline and 'python' in cmdline and '--instance-id' in cmdline and iid.lower() in cmdline:
+                if _cmdline_matches(cmdline, 'app.py') and '--instance-id' in cmdline and iid.lower() in cmdline:
                     found_pids.append(proc.info['pid'])
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
@@ -414,6 +473,7 @@ def _mpps_should_start_with_worklist(config_path: str | None = None) -> bool:
     return enabled and start_with_worklist
 
 
+@_serialized
 def start_mpps_service(config_path: str | None = None):
     """Start MPPS service in background."""
     cfg = _load_config_file(config_path)
@@ -495,12 +555,15 @@ def start_mpps_service(config_path: str | None = None):
         return {"ok": False, "msg": msg, "error_type": "process_died", "log_path": str(log_path)}
 
     msg = f"[OK] MPPS started successfully (PID {proc.pid}). Log: {log_path}"
+    _set_desired("mpps", True)
     print(msg)
     return {"ok": True, **state, "msg": msg}
 
 
+@_serialized
 def stop_mpps_service():
     """Stop MPPS service."""
+    _set_desired("mpps", False)
     iid = _instance_id()
     found_pids = _find_pids_by_id('mpps_service.py', iid)
     lock_data = _read_lock_file(MPPS_LOCK)
@@ -556,6 +619,7 @@ def stop_mpps_service():
         return {"ok": False, "msg": f"[ERROR] Error stopping MPPS (PID {pid}): {e}"}
 
 
+@_serialized
 def restart_mpps_service(config_path: str | None = None):
     stop_res = stop_mpps_service()
     time.sleep(1)
@@ -758,6 +822,7 @@ def restart_printer_service(config_path: str | None = None):
     return {"ok": False, "msg": start_res.get("msg", "Virtual printer restart failed"), "stop": stop_res, **start_res}
 
 
+@_serialized
 def startservice(config_path: str | None = None):
     """Start MWL service in background."""
     # Check for existing instance using new lock system
@@ -865,6 +930,7 @@ def startservice(config_path: str | None = None):
     msg = f"[OK] Service started successfully (PID {proc.pid}). Log: {log_path}"
     print(msg)
     result = {"ok": True, **state, "msg": msg}
+    _set_desired("mwl", True)
 
     # Start MPPS together when configured, but never fail MWL startup because of MPPS.
     try:
@@ -880,8 +946,10 @@ def startservice(config_path: str | None = None):
     return result
 
 
+@_serialized
 def stopservice():
     """Stop MWL service."""
+    _set_desired("mwl", False)
     # Always stop MPPS first to avoid auxiliary orphan processes.
     try:
         stop_mpps_service()
@@ -900,7 +968,7 @@ def stopservice():
         for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
             try:
                 cmdline = ' '.join(proc.info['cmdline']).lower() if proc.info['cmdline'] else ''
-                if 'mwl_service.py' in cmdline and 'python' in cmdline and '--instance-id' in cmdline and iid.lower() in cmdline:
+                if _cmdline_matches(cmdline, 'mwl_service.py') and '--instance-id' in cmdline and iid.lower() in cmdline:
                     found_pids.append(proc.info['pid'])
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
@@ -1020,6 +1088,7 @@ def stopservice():
         return {"ok": False, "msg": msg}
 
 
+@_serialized
 def restartservice(config_path: str | None = None):
     """Restart MWL service with better error reporting."""
     stop_res = stopservice()
@@ -1207,50 +1276,20 @@ def status():
     return result
 
 
-def _find_service_pids_windows() -> list[int]:
-    """Find PIDs of running service processes on Windows by command line match."""
-    pids: list[int] = []
+def _scan_pids_by_cmdline(script_name: str) -> list[int]:
+    """List PIDs whose command line matches a component (source or packaged)."""
+    pids: set[int] = set()
     try:
-        # Prefer CIM if available (more reliable than tasklist for command line)
-        cmd = [
-            'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*mwl_service.py*" } | Select-Object -ExpandProperty ProcessId'
-        ]
-        out = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        for line in out.stdout.splitlines():
+        for proc in psutil.process_iter(['pid', 'cmdline']):
             try:
-                pid = int(line.strip())
-                if pid > 0:
-                    pids.append(pid)
-            except Exception:
-                pass
-        # Fallback to WMIC if CIM returned nothing
-        if not pids:
-            cmd = ['wmic', 'process', 'where', "CommandLine like '%mwl_service.py%'", 'get', 'ProcessId']
-            out = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            for tok in out.stdout.replace('\r', '').split():
-                if tok.isdigit():
-                    pids.append(int(tok))
-    except Exception:
-        pass
-    return list(sorted(set(pids)))
-
-
-def _find_service_pids_unix() -> list[int]:
-    pids: list[int] = []
-    try:
-        out = subprocess.run(['sh', '-lc', "ps -eo pid,command | grep -v grep | grep mwl_service.py | awk '{print $1}'"],
-                             check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        for line in out.stdout.splitlines():
-            try:
-                pid = int(line.strip())
-                if pid > 0:
-                    pids.append(pid)
-            except Exception:
+                if _cmdline_matches(' '.join(proc.info.get('cmdline') or []), script_name):
+                    pids.add(proc.info['pid'])
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
     except Exception:
         pass
-    return list(sorted(set(pids)))
+    pids.discard(os.getpid())
+    return sorted(pids)
 
 
 def find_service_pids() -> list[int]:
@@ -1265,54 +1304,11 @@ def find_service_pids() -> list[int]:
         except Exception:
             pass
     # Add by scanning processes
-    scan = _find_service_pids_windows() if os.name == 'nt' else _find_service_pids_unix()
+    scan = _scan_pids_by_cmdline('mwl_service.py')
     for pid in scan:
         if _is_process_alive(pid, 'mwl_service.py'):
             pids.add(pid)
     return list(sorted(pids))
-
-
-def _find_mpps_pids_windows() -> list[int]:
-    pids: list[int] = []
-    try:
-        cmd = [
-            'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*mpps_service.py*" } | Select-Object -ExpandProperty ProcessId'
-        ]
-        out = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        for line in out.stdout.splitlines():
-            try:
-                pid = int(line.strip())
-                if pid > 0:
-                    pids.append(pid)
-            except Exception:
-                pass
-        if not pids:
-            cmd = ['wmic', 'process', 'where', "CommandLine like '%mpps_service.py%'", 'get', 'ProcessId']
-            out = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            for tok in out.stdout.replace('\r', '').split():
-                if tok.isdigit():
-                    pids.append(int(tok))
-    except Exception:
-        pass
-    return list(sorted(set(pids)))
-
-
-def _find_mpps_pids_unix() -> list[int]:
-    pids: list[int] = []
-    try:
-        out = subprocess.run(['sh', '-lc', "ps -eo pid,command | grep -v grep | grep mpps_service.py | awk '{print $1}'"],
-                             check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        for line in out.stdout.splitlines():
-            try:
-                pid = int(line.strip())
-                if pid > 0:
-                    pids.append(pid)
-            except Exception:
-                pass
-    except Exception:
-        pass
-    return list(sorted(set(pids)))
 
 
 def find_mpps_pids() -> list[int]:
@@ -1324,7 +1320,7 @@ def find_mpps_pids() -> list[int]:
                 pids.add(pid)
         except Exception:
             pass
-    scan = _find_mpps_pids_windows() if os.name == 'nt' else _find_mpps_pids_unix()
+    scan = _scan_pids_by_cmdline('mpps_service.py')
     for pid in scan:
         if _is_process_alive(pid, 'mpps_service.py'):
             pids.add(pid)
@@ -1349,11 +1345,32 @@ def find_printer_receiver_pids() -> list[int]:
     return list(sorted(pids))
 
 
+@_serialized
+def watchdog_tick(config_path: str | None = None) -> list[dict]:
+    """Restart MWL/MPPS that should be running but whose process is gone.
+
+    Only components whose desired state is "running" are touched; a service
+    stopped by the operator stays stopped. Returns one entry per restart attempt.
+    """
+    attempts: list[dict] = []
+    if desired_running("mwl") and not _find_pids_by_id('mwl_service.py', INSTANCE_ID):
+        attempts.append({"component": "mwl", **startservice(config_path=config_path)})
+    elif desired_running("mpps") and not _find_pids_by_id('mpps_service.py', INSTANCE_ID):
+        res = start_mpps_service(config_path=config_path)
+        if res.get("error_type") == "disabled":
+            _set_desired("mpps", False)  # disabled in config since it was started
+        attempts.append({"component": "mpps", **res})
+    return attempts
+
+
+@_serialized
 def kill_orphan_services():
     """Locate and kill any running mwl_service.py processes; cleanup pid/lock files.
 
     Returns a dict with ok, killed, errors.
     """
+    _set_desired("mwl", False)
+    _set_desired("mpps", False)
     killed: list[int] = []
     errors: list[str] = []
     candidates = find_service_pids() + find_mpps_pids() + find_printer_receiver_pids()
@@ -1447,17 +1464,16 @@ def _collect_other_instance_pids() -> dict:
                 cmdline_list = proc.info.get('cmdline') or []
                 cmd = ' '.join(cmdline_list)
                 cl = cmd.lower()
-                if 'python' not in cl:
+                # Only processes explicitly tagged with an instance-id are
+                # considered: an untagged process (e.g. the installed Windows
+                # service running the UI) is never killed as "another instance".
+                if '--instance-id' not in cl:
                     continue
-                if 'webui/app.py' in cl or 'app.py' in cl:
-                    if is_other_instance(cmd):
-                        pids['app'].append(proc.info['pid'])
-                elif 'mwl_service.py' in cl:
-                    if is_other_instance(cmd):
-                        pids['service'].append(proc.info['pid'])
-                elif 'mpps_service.py' in cl:
-                    if is_other_instance(cmd):
-                        pids['mpps'].append(proc.info['pid'])
+                for kind, script in (('app', 'app.py'), ('service', 'mwl_service.py'), ('mpps', 'mpps_service.py')):
+                    if _cmdline_matches(cl, script):
+                        if is_other_instance(cmd):
+                            pids[kind].append(proc.info['pid'])
+                        break
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
     except Exception:

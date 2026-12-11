@@ -1,7 +1,5 @@
 # Windows installation
 
-For normal deployments, download `FlowWorklist-Setup-VERSION-Windows-x64.exe` from the GitHub Release and run it as an administrator. The package contains Python and every supported database driver, registers an automatically started service, stores writable data under `%ProgramData%\FlowWorklist`, and adds a shortcut for the management interface.
+Download `FlowWorklist-Setup-X.Y.Z-Windows-x64.exe` from the [latest release](https://github.com/bjmvictor/FlowWorklist/releases/latest) and run it as administrator. It installs the **FlowWorklist** Windows service (automatic start, restart on failure), keeps data in `C:\ProgramData\FlowWorklist` and adds an **Open FlowWorklist** shortcut.
 
-Use the portable ZIP when installation is not appropriate. Extract it into a writable directory and run `FlowWorklist.exe`; its configuration and logs stay under the local `data` directory.
-
-See the [README](https://github.com/bjmvictor/FlowWorklist/blob/main/README.md) for first-run configuration and [Production Deployment](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/DEPLOYMENT.md#windows-release-installer) for service, security, upgrade, and validation guidance.
+Then follow the [deployment guide](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/DEPLOYMENT.md) from step 3 (configure, test, start, firewall).

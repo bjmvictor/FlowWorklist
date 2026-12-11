@@ -1,40 +1,16 @@
 # FlowWorklist documentation
 
-Each topic has one canonical document. Supporting wiki pages provide short operational entry points and link back to these sources instead of repeating setup instructions.
-
-## Start here
-
-1. [Project overview and first run](../README.md)
-2. [Quick operational reference](QUICK_REFERENCE.md)
-3. [Production deployment](DEPLOYMENT.md)
-
-## Configuration and data mapping
-
-- [Configuration](wiki/Configuration.md): configuration sections, secrets, and safe defaults.
-- [SQL Query Guide](SQL_QUERY_GUIDE.md): the 17-column SQL contract and a query example.
-- [Column Mapping Guide](COLUMN_MAPPING_GUIDE.md): detailed database-to-DICOM field behavior.
-
-## Operations
-
-- [Architecture](wiki/Architecture.md): components and the MWL-to-MPPS workflow.
-- [Operations and troubleshooting](wiki/Operations-and-Troubleshooting.md): logs, health checks, and common failures.
-- [Validation](wiki/Validation.md): pre-production acceptance checks.
-- [Security](wiki/Security.md): credentials, network boundaries, and clinical data handling.
-
-## Packaging and source control
-
-- [Build and Release Guide](BUILD_GUIDE.md): Windows installer, Windows portable, Linux portable, service setup, and automated releases.
-- [Git Quick Start](GIT_QUICKSTART.md): repository setup and release basics.
-
-## Documentation ownership
-
-| Information | Canonical document |
+| Document | Use it to |
 |---|---|
-| First installation and basic configuration | `README.md` |
-| Day-to-day commands | `QUICK_REFERENCE.md` |
-| Production service, network, security, and recovery | `DEPLOYMENT.md` |
-| Query output contract | `SQL_QUERY_GUIDE.md` |
-| Detailed DICOM mapping | `COLUMN_MAPPING_GUIDE.md` |
-| Component and event flow | `wiki/Architecture.md` |
+| [README](../README.md) | Get an overview and the 5-step quick start |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Install, configure, test and put it in production (step by step) |
+| [SQL_QUERY_GUIDE.md](SQL_QUERY_GUIDE.md) | Write the 17-column worklist query |
+| [COLUMN_MAPPING_GUIDE.md](COLUMN_MAPPING_GUIDE.md) | See how each column becomes a DICOM attribute |
+| [wiki/Configuration.md](wiki/Configuration.md) | Look up every `config.json` option and environment variable |
+| [wiki/Operations-and-Troubleshooting.md](wiki/Operations-and-Troubleshooting.md) | Daily control, logs and common problems |
+| [wiki/Validation.md](wiki/Validation.md) | Run the go-live acceptance checks |
+| [wiki/Security.md](wiki/Security.md) | Credentials, network exposure, patient data, backups |
+| [wiki/Architecture.md](wiki/Architecture.md) | Understand processes, components and failure behaviour |
+| [BUILD_GUIDE.md](BUILD_GUIDE.md) | Build packages locally or publish a release |
 
-When behavior changes, update the canonical document and keep cross-references concise.
+Pages under `docs/wiki/` are published to the GitHub wiki automatically when they change on `main`. Each topic lives in one document only; other pages link to it instead of repeating it.

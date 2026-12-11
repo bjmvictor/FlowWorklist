@@ -1,12 +1,14 @@
-# FlowWorklist documentation
+# FlowWorklist
 
-FlowWorklist provides DICOM MWL, optional MPPS processing and actions, optional DICOM Print, and a management interface.
+DICOM Modality Worklist server with optional MPPS actions, optional virtual DICOM printer and a web interface.
 
-Start with:
-
-1. [README](https://github.com/bjmvictor/FlowWorklist/blob/main/README.md) for installation and basic configuration.
-2. [Architecture](https://github.com/bjmvictor/FlowWorklist/wiki/Architecture) for the MWL-to-MPPS workflow.
-3. [Production Deployment](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/DEPLOYMENT.md) for supervised operation.
-4. [Validation](https://github.com/bjmvictor/FlowWorklist/wiki/Validation) before go-live.
-
-The complete topic map is in the [documentation index](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/INDEX.md). Canonical documents contain the full instructions; wiki pages stay intentionally concise to avoid duplication.
+| I want to… | Page |
+|---|---|
+| Install it | [Deployment guide](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/DEPLOYMENT.md) |
+| Write the worklist query | [SQL query guide](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/SQL_QUERY_GUIDE.md) · [Column mapping](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/COLUMN_MAPPING_GUIDE.md) |
+| Look up a setting | [Configuration](https://github.com/bjmvictor/FlowWorklist/wiki/Configuration) |
+| Operate it or fix a problem | [Operations and troubleshooting](https://github.com/bjmvictor/FlowWorklist/wiki/Operations-and-Troubleshooting) |
+| Validate before go-live | [Validation](https://github.com/bjmvictor/FlowWorklist/wiki/Validation) |
+| Secure it | [Security](https://github.com/bjmvictor/FlowWorklist/wiki/Security) |
+| Understand how it works | [Architecture](https://github.com/bjmvictor/FlowWorklist/wiki/Architecture) |
+| Build or publish a release | [Build and release guide](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/BUILD_GUIDE.md) |

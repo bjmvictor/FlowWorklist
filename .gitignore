@@ -1,10 +1,29 @@
-# Created by venv; see https://docs.python.org/3/library/venv.html
-*
-!/.github/
-!/.github/workflows/
-!/.github/workflows/publish-wiki.yml
-!/.github/workflows/build-release.yml
-!/flowworklist_paths.py
-!/config.initial.json
-!/packaging/
-!/packaging/**
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+.build-venv/
+venv/
+env/
+
+# Build outputs (PyInstaller / Inno Setup)
+build/
+dist/
+
+# Local runtime data (contains credentials and patient data)
+config.json
+logs/
+service_logs/
+mpps-actions/
+*.log
+*.pid
+portable.mode
+
+# Tooling
+.codegraph/
+.claude/
+
+# Generated at runtime by the DICOM printer service
+dicom-printer/runtime_printer.cfg

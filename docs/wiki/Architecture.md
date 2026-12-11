@@ -1,56 +1,51 @@
 # Architecture
 
-## Components
-
-- `webui/app.py`: Flask management interface for configuration, plugins, tests, logs, and lifecycle control.
-- `mwl_service.py`: DICOM MWL SCP and database-to-DICOM mapping.
-- `mpps_service.py`: optional DICOM MPPS SCP.
-- `mpps_actions.py`: MPPS event/status filtering and API/SQL actions.
-- `dicom_printer_service.py`: optional DICOM Print receiver and worker.
-- `flow.py`: CLI, process ownership, locks, and runtime state.
-- `config.json`: local environment configuration.
-- `mpps-actions/*.json`: local MPPS action definitions.
-
-Runtime state is isolated per installation under the platform-specific FlowWorklist application-data directory to prevent process conflicts between copies.
-
-## MWL and MPPS workflow
+## Processes
 
 ```text
-HIS / RIS database
-      |
-      | 1. configured worklist query
-      v
-FlowWorklist MWL SCP
-      ^                    Imaging modality
-      | 2. C-FIND request         |
-      +---------------------------+
-      |
-      +---- 3. scheduled procedure C-FIND responses ---->
-
-Imaging modality
-      |
-      | 4. N-CREATE: procedure started
-      | 5. N-SET: procedure status updated/completed
-      v
-FlowWorklist MPPS SCP
-      |
-      | 6. normalize DICOM payload
-      | 7. evaluate enabled event and status filters
-      v
-Configured action
-      +--> HTTP API
-      +--> SQL statement
-      +--> API and SQL
-      +--> skipped when no action matches
+Service manager (Windows service / systemd)
+  |
+  +-- FlowWorklist web interface (127.0.0.1:5000)
+        |  autostart at boot + crash watchdog
+        +-- MWL SCP  (worklist port)      --> HIS/RIS database (read)
+        |     +-- virtual printer (optional)
+        +-- MPPS SCP (MPPS port, optional) --> HTTP API / database (actions)
 ```
 
-The MWL response does not directly invoke MPPS. The modality consumes a scheduled procedure from MWL and later sends independent MPPS messages. Accession number, patient ID, requested procedure ID, and study identifiers can correlate the two workflows.
+The service manager runs only the web interface. The web interface starts the worklist and MPPS as child processes, restarts them if they die, and leaves them stopped when an operator stops them. In packaged releases every process is the same `FlowWorklist` executable started with a different `--role`.
 
-## Failure boundaries
+## Components
 
-- A database failure prevents MWL query responses but should not expose credentials to the modality.
-- An MPPS action failure is logged after the MPPS event is received; action filters should be explicit and actions should be idempotent.
-- The management UI supervises child services only when configured to do so.
-- DICOM Print is optional and independent from MWL and MPPS.
+| File | Role |
+|---|---|
+| `webui/app.py` | Web interface: configuration, tests, logs, service control, autostart and watchdog. |
+| `flow.py` | Process control (start/stop/status, locks, desired state) and command line. |
+| `mwl_service.py` | Worklist SCP: answers C-FIND by running the configured SQL query. |
+| `mpps_service.py` | MPPS SCP: receives N-CREATE/N-SET. |
+| `mpps_actions.py` | Filters MPPS events and runs the configured API/SQL actions. |
+| `flowworklist_db.py` | Single database connection layer (Oracle, PostgreSQL, MySQL) used by all of the above. |
+| `flowworklist_paths.py` | Program and data folder locations for source, installed and portable runs. |
+| `dicom_printer_service.py` | Optional virtual DICOM printer. |
 
-See [Production Deployment](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/DEPLOYMENT.md) for process ownership and network policy.
+Site data (`config.json`, `mpps-actions/`, logs, locks) lives in the data folder, separate from the program files, so upgrades never overwrite it.
+
+## Worklist and MPPS flow
+
+```text
+1. Modality --C-FIND--> MWL SCP --SQL query--> database
+2. MWL SCP --scheduled procedures--> Modality
+3. Modality starts the exam  --N-CREATE--> MPPS SCP
+4. Modality finishes/cancels --N-SET----> MPPS SCP
+5. MPPS SCP --> matching actions --> HTTP API and/or SQL
+```
+
+MWL and MPPS are independent DICOM services: the modality links them through the accession number, patient ID and study identifiers it received in step 2.
+
+Query results are shared between C-FIND requests for `database.cache_seconds`. MPPS placeholders are escaped for SQL and JSON so values sent by a modality cannot change a statement or a payload.
+
+## Failure behaviour
+
+- **Database down**: the worklist answers with an empty list and reconnects automatically on the next query; credentials are never sent to the modality.
+- **Worklist or MPPS process dies**: restarted by the watchdog (back-off up to 10 minutes on repeated failure).
+- **MPPS action fails**: the DICOM message is still accepted; the failure is logged. Actions must be idempotent because modalities can resend messages.
+- **Virtual printer fails**: logged; it never blocks the worklist.

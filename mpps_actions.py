@@ -1,19 +1,16 @@
 ﻿import json
 import logging
-import os
 import re
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+import flowworklist_db
+from flowworklist_utils import to_bool
 
-def _to_bool(value: Any, default: bool = False) -> bool:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return default
-    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+_to_bool = to_bool
 
 
 def actions_dir(root_dir: Path) -> Path:
@@ -328,37 +325,90 @@ def _resolve_placeholder_value(values: Dict[str, Any], key: str) -> Any:
     return direct
 
 
-def _render_template(template: str, values: Dict[str, Any], sql_mode: bool = False) -> str:
-    def repl(match: re.Match) -> str:
-        key = match.group(1)
-        raw = _resolve_placeholder_value(values, key)
-        if raw is None:
-            raw = ""
-        text = str(raw)
-        if sql_mode:
-            return text.replace("'", "''")
-        return text
+# JSON templates (API headers/body) use the same single-pass approach as SQL:
+# inside a JSON string the value is JSON-escaped, outside it becomes a JSON
+# literal. A value containing quotes can no longer break or inject fields.
+_JSON_TOKEN_PATTERN = re.compile(r'(\\.)|(")|' + _TPL_PATTERN.pattern)
 
-    rendered = _TPL_PATTERN.sub(repl, template or "")
-    # SQL convenience syntax: :PatientID, :PerformedProcedureStepStatus, etc.
-    # Applied only in SQL mode to avoid affecting API URLs and JSON payloads.
-    if sql_mode:
-        def sql_literal(raw: Any) -> str:
-            if raw is None:
-                return "NULL"
-            if isinstance(raw, bool):
-                return "1" if raw else "0"
-            if isinstance(raw, (int, float)):
-                return str(raw)
-            text = str(raw).replace("'", "''")
-            return f"'{text}'"
 
-        def colon_repl(match: re.Match) -> str:
-            key = match.group(1)
-            return sql_literal(_resolve_placeholder_value(values, key))
+def _render_json_template(template: str, values: Dict[str, Any]) -> str:
+    out: List[str] = []
+    in_string = False
+    pos = 0
+    text = template or ""
+    for match in _JSON_TOKEN_PATTERN.finditer(text):
+        out.append(text[pos:match.start()])
+        pos = match.end()
+        escape, quote, key = match.group(1), match.group(2), match.group(3)
+        if escape:
+            out.append(escape)
+        elif quote:
+            in_string = not in_string
+            out.append(quote)
+        else:
+            value = _resolve_placeholder_value(values, key)
+            if in_string:
+                out.append(json.dumps("" if value is None else str(value), ensure_ascii=False)[1:-1])
+            elif value is None or isinstance(value, (bool, int, float)):
+                out.append(json.dumps(value))
+            else:
+                out.append(json.dumps(str(value), ensure_ascii=False))
+    out.append(text[pos:])
+    return "".join(out)
 
-        rendered = _COLON_TPL_PATTERN.sub(colon_repl, rendered)
-    return rendered
+
+# One pass over the TEMPLATE only: values coming from the modality are never
+# re-scanned, so a value containing ":PatientID" or "{{x}}" cannot expand.
+_SQL_TOKEN_PATTERN = re.compile(r"(')|" + _TPL_PATTERN.pattern + "|" + _COLON_TPL_PATTERN.pattern)
+
+
+def _sql_escape_text(raw: Any, dialect: str) -> str:
+    text = str(raw).replace("\x00", "")
+    if dialect == "mysql":
+        # MySQL treats backslash as an escape inside literals by default.
+        text = text.replace("\\", "\\\\")
+    return text.replace("'", "''")
+
+
+def _sql_literal(raw: Any, dialect: str) -> str:
+    if raw is None:
+        return "NULL"
+    if isinstance(raw, bool):
+        return "1" if raw else "0"
+    if isinstance(raw, (int, float)):
+        return str(raw)
+    return "'" + _sql_escape_text(raw, dialect) + "'"
+
+
+def _render_sql_template(template: str, values: Dict[str, Any], dialect: str) -> str:
+    """Render ``{{Key}}`` and ``:Key`` placeholders as safe SQL.
+
+    Inside a quoted literal (``'{{AccessionNumber}}'``) the value is escaped in
+    place; outside quotes it always becomes a quoted literal, so a value can
+    never be interpreted as SQL. ``:Key`` inside a quoted literal is left as text.
+    """
+    out: List[str] = []
+    in_literal = False
+    pos = 0
+    for match in _SQL_TOKEN_PATTERN.finditer(template or ""):
+        out.append(template[pos:match.start()])
+        pos = match.end()
+        quote, tpl_key, colon_key = match.group(1), match.group(2), match.group(3)
+        if quote:
+            in_literal = not in_literal
+            out.append(quote)
+        elif tpl_key:
+            value = _resolve_placeholder_value(values, tpl_key)
+            if in_literal:
+                out.append("" if value is None else _sql_escape_text(value, dialect))
+            else:
+                out.append(_sql_literal(value, dialect))
+        elif in_literal:
+            out.append(match.group(0))
+        else:
+            out.append(_sql_literal(_resolve_placeholder_value(values, colon_key), dialect))
+    out.append((template or "")[pos:])
+    return "".join(out)
 
 
 def _extract_sql_placeholders(sql_text: str) -> List[str]:
@@ -415,103 +465,7 @@ def _should_trigger(action_cfg: Dict[str, Any], event_type: str, flat_payload: D
 
 
 def _db_connect(db_cfg: Dict[str, Any]):
-    db_type = (db_cfg.get("type") or "oracle").lower()
-    dsn = str(db_cfg.get("dsn") or "").strip()
-    user = str(db_cfg.get("user") or "").strip()
-    password = str(db_cfg.get("password") or "")
-    if not all([db_type, dsn, user]):
-        raise RuntimeError("Database config incomplete (type/dsn/user)")
-
-    if db_type == "oracle":
-        try:
-            import oracledb  # type: ignore
-        except Exception:
-            import cx_Oracle  # type: ignore
-            return "cx_Oracle", cx_Oracle.connect(user=user, password=password, dsn=dsn)
-
-        try:
-            return "oracledb", oracledb.connect(user=user, password=password, dsn=dsn)
-        except Exception as e:
-            if "DPY-3015" not in str(e):
-                # For non-DPY-3015 errors, only fallback to cx_Oracle when available.
-                try:
-                    import cx_Oracle  # type: ignore
-                    return "cx_Oracle", cx_Oracle.connect(user=user, password=password, dsn=dsn)
-                except Exception:
-                    raise
-
-            candidates: List[str] = []
-            cfg_dir = str(db_cfg.get("oracle_client_lib_dir") or "").strip()
-            env_dir = str(os.environ.get("ORACLE_CLIENT_LIB_DIR") or "").strip()
-            if cfg_dir:
-                candidates.append(cfg_dir)
-            if env_dir and env_dir not in candidates:
-                candidates.append(env_dir)
-            candidates.append("")  # try PATH-based init_oracle_client()
-            for probe in (
-                r"C:\instantclient_21_14",
-                r"C:\instantclient_21_13",
-                r"C:\instantclient_19_22",
-                r"C:\oracle\instantclient_21_14",
-                r"C:\oracle\instantclient_21_13",
-                r"C:\oracle\instantclient_19_22",
-            ):
-                if probe not in candidates and os.path.isdir(probe):
-                    candidates.append(probe)
-
-            for lib_dir in candidates:
-                try:
-                    if lib_dir:
-                        oracledb.init_oracle_client(lib_dir=lib_dir)
-                    else:
-                        oracledb.init_oracle_client()
-                except Exception as init_err:
-                    init_msg = str(init_err).lower()
-                    if "already initialized" not in init_msg:
-                        continue
-                try:
-                    return "oracledb", oracledb.connect(user=user, password=password, dsn=dsn)
-                except Exception:
-                    continue
-
-            try:
-                import cx_Oracle  # type: ignore
-                return "cx_Oracle", cx_Oracle.connect(user=user, password=password, dsn=dsn)
-            except Exception:
-                raise RuntimeError(
-                    "DPY-3015: thin mode unsupported password verifier. "
-                    "Could not initialize Oracle thick mode automatically and cx_Oracle is unavailable."
-                ) from e
-
-    if db_type in ("postgres", "postgresql"):
-        import psycopg2  # type: ignore
-        host_part, dbname = dsn.split("/", 1)
-        host, port = host_part.split(":", 1)
-        conn = psycopg2.connect(
-            host=host.strip(),
-            port=int(port),
-            dbname=dbname.strip(),
-            user=user,
-            password=password,
-            connect_timeout=10,
-        )
-        return "psycopg2", conn
-
-    if db_type == "mysql":
-        import pymysql  # type: ignore
-        host_part, dbname = dsn.split("/", 1)
-        host, port = host_part.split(":", 1)
-        conn = pymysql.connect(
-            host=host.strip(),
-            port=int(port),
-            database=dbname.strip(),
-            user=user,
-            password=password,
-            connect_timeout=10,
-        )
-        return "PyMySQL", conn
-
-    raise RuntimeError(f"Unsupported DB type for MPPS action: {db_type}")
+    return flowworklist_db.connect(db_cfg)
 
 
 def _execute_single_action(
@@ -556,16 +510,20 @@ def _execute_single_action(
             headers_raw = str(api_cfg.get("headers_json", "{}"))
             tpl_raw = str(api_cfg.get("payload_template_json", "{}"))
             try:
-                headers = json.loads(_render_template(headers_raw, flat_payload))
+                headers = json.loads(_render_json_template(headers_raw, flat_payload))
                 if not isinstance(headers, dict):
                     headers = {}
             except Exception:
                 headers = {}
 
             try:
-                rendered_payload_text = _render_template(tpl_raw, flat_payload)
+                rendered_payload_text = _render_json_template(tpl_raw, flat_payload)
                 body_obj = json.loads(rendered_payload_text) if rendered_payload_text.strip() else {}
-            except Exception:
+            except Exception as e:
+                # The template itself is not valid JSON: send the full MPPS payload
+                # (historical behaviour) but make it visible in the action log.
+                logging.warning("MPPS action %s: payload template is not valid JSON (%s); sending full MPPS payload",
+                                action_cfg.get("id"), e)
                 body_obj = composed_payload
 
             try:
@@ -616,7 +574,8 @@ def _execute_single_action(
                 for key in _extract_sql_placeholders(sql_tpl):
                     value = _resolve_placeholder_value(flat_payload, key)
                     placeholder_debug[key] = "" if value is None else str(value)
-            sql_text = _render_template(sql_tpl, flat_payload, sql_mode=True)
+            sql_dialect = flowworklist_db.normalize_db_type((db_cfg or {}).get("type"))
+            sql_text = _render_sql_template(sql_tpl, flat_payload, sql_dialect)
             conn = None
             cursor = None
             try:

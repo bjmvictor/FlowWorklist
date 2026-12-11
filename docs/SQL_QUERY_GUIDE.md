@@ -48,6 +48,20 @@ JOIN patients p ON p.patient_id = e.patient_id
 WHERE e.completed = 'N'
 ```
 
+## Keep the query small
+
+The query runs as written for every modality query (results are shared for `database.cache_seconds`, 10 s by default); FlowWorklist then filters the rows by patient, accession number, date and modality in memory. Limit the query to what modalities actually need, for example pending exams scheduled from yesterday to the next few days, and make sure the filtered columns are indexed:
+
+```sql
+WHERE e.completed = 'N'
+  AND e.scheduled_at >= TRUNC(SYSDATE) - 1
+  AND e.scheduled_at <  TRUNC(SYSDATE) + 7
+```
+
+For PostgreSQL and MySQL, write the query in the native dialect. Common Oracle functions (`TO_CHAR`, `DECODE`) are translated automatically, but native SQL is more predictable.
+
+## Check it
+
 Use the database test before testing DICOM. Run the query with the same read-only account used by FlowWorklist and confirm that dates, times, nulls, character encoding, and column order are correct. Avoid `FROM DUAL` dummy queries in production.
 
 See [Column Mapping Guide](COLUMN_MAPPING_GUIDE.md) for detailed field behavior.

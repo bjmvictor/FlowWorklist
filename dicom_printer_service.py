@@ -5,13 +5,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-
-def _to_bool(value, default=False):
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return default
-    return str(value).strip().lower() in ("1", "true", "yes", "on")
+from flowworklist_utils import to_bool as _to_bool
 
 
 class DicomPrinterRuntime:

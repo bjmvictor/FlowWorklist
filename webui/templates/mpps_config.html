@@ -10,7 +10,8 @@
   <div class="notification notification-enter top-20" id="notification">
     <div class="{% if status == 'success' %}bg-green-100 border-green-500 text-green-900 dark:bg-green-900 dark:text-green-100{% else %}bg-red-100 border-red-500 text-red-900 dark:bg-red-900 dark:text-red-100{% endif %} border-l-4 p-4 rounded shadow-lg flex items-center gap-3">
       <i class="fas {% if status == 'success' %}fa-check-circle{% else %}fa-exclamation-circle{% endif %} text-2xl"></i>
-      <div class="flex-1"><p class="font-bold">{{ notice }}</p></div>
+      {% set notice_key, notice_sep, notice_detail = notice.partition(':') %}
+      <div class="flex-1"><p class="font-bold"><span data-i18n="mpps_notice_{{ notice_key | trim }}">{{ notice_key }}</span>{% if notice_detail %}: {{ notice_detail | trim }}{% endif %}</p></div>
       <button onclick="closeNotification()" class="text-2xl opacity-50 hover:opacity-100">&times;</button>
     </div>
   </div>
@@ -18,10 +19,10 @@
 
   <div class="flex items-center gap-3 mb-8">
     <i class="fas fa-notes-medical text-3xl text-emerald-500"></i>
-    <h2 class="text-4xl font-bold">MPPS Configuration</h2>
+    <h2 class="text-4xl font-bold" data-i18n="mpps_page_title">MPPS Configuration</h2>
     <div class="relative group">
       <span class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 font-bold cursor-help">?</span>
-      <div class="absolute left-9 top-0 w-96 z-10 rounded-lg bg-gray-900 text-white text-sm font-normal p-3 shadow-lg opacity-0 pointer-events-none group-hover:opacity-100 transition">
+      <div class="absolute left-9 top-0 w-96 z-10 rounded-lg bg-gray-900 text-white text-sm font-normal p-3 shadow-lg opacity-0 pointer-events-none group-hover:opacity-100 transition" data-i18n="mpps_title_help">
         To execute UPDATE actions, the configured database user must have write/UPDATE permission.
       </div>
     </div>
@@ -29,121 +30,121 @@
 
   <div class="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-8">
     <div class="mb-6 p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
-      <p class="text-sm text-gray-700 dark:text-gray-300"><strong>Status:</strong>
+      <p class="text-sm text-gray-700 dark:text-gray-300"><strong data-i18n="status">Status</strong>:
         {% if mpps_status.get('running') %}
-          <span class="text-green-600 dark:text-green-400">Running (PID {{ mpps_status.get('pid') }})</span>
+          <span class="text-green-600 dark:text-green-400"><span data-i18n="running">Running</span> (PID {{ mpps_status.get('pid') }})</span>
         {% else %}
-          <span class="text-red-600 dark:text-red-400">Stopped</span>
+          <span class="text-red-600 dark:text-red-400" data-i18n="stopped">Stopped</span>
         {% endif %}
       </p>
       <div class="mt-3 flex flex-wrap gap-2">
-        <button type="button" onclick="mppsAction('start')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-semibold">Start MPPS</button>
-        <button type="button" onclick="mppsAction('stop')" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-semibold">Stop MPPS</button>
-        <button type="button" onclick="mppsAction('restart')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-semibold">Restart MPPS</button>
+        <button type="button" onclick="mppsAction('start')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-semibold" data-i18n="mpps_start_btn">Start MPPS</button>
+        <button type="button" onclick="mppsAction('stop')" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg font-semibold" data-i18n="mpps_stop_btn">Stop MPPS</button>
+        <button type="button" onclick="mppsAction('restart')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-semibold" data-i18n="mpps_restart_btn">Restart MPPS</button>
       </div>
     </div>
 
     <form method="post" id="mpps-settings-form" class="space-y-8" onsubmit="window._showLoadingBar=true; if(typeof showLoadingBar==='function'){showLoadingBar();}">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
-          <label class="block text-lg font-semibold mb-2">Enable MPPS</label>
+          <label class="block text-lg font-semibold mb-2" data-i18n="mpps_enable_label">Enable MPPS</label>
           <label class="relative inline-flex items-center cursor-pointer">
             <input type="checkbox" name="enabled" class="sr-only peer" {% if mpps_cfg.get('enabled') %}checked{% endif %}>
             <div class="w-14 h-8 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-6 after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-emerald-600"></div>
           </label>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">Turn MPPS listener and actions on/off.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_enable_desc">Turn MPPS listener and actions on/off.</p>
         </div>
         <div>
-          <label class="block text-lg font-semibold mb-2">Start with Worklist</label>
+          <label class="block text-lg font-semibold mb-2" data-i18n="mpps_start_with_worklist_label">Start with Worklist</label>
           <label class="relative inline-flex items-center cursor-pointer">
             <input type="checkbox" name="start_with_worklist" class="sr-only peer" {% if mpps_cfg.get('start_with_worklist') %}checked{% endif %}>
             <div class="w-14 h-8 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-6 after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-blue-600"></div>
           </label>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">When enabled, MPPS starts automatically on MWL start/restart.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_start_with_worklist_desc">When enabled, MPPS starts automatically on MWL start/restart.</p>
         </div>
         <div>
-          <label class="block text-lg font-semibold mb-2">Debug Output</label>
+          <label class="block text-lg font-semibold mb-2" data-i18n="mpps_debug_label">Debug Output</label>
           <label class="relative inline-flex items-center cursor-pointer">
             <input type="checkbox" name="debug_output" class="sr-only peer" {% if mpps_cfg.get('debug_output') %}checked{% endif %}>
             <div class="w-14 h-8 bg-gray-300 peer-focus:outline-none rounded-full peer dark:bg-gray-600 peer-checked:after:translate-x-6 after:content-[''] after:absolute after:top-1 after:left-1 after:bg-white after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-amber-600"></div>
           </label>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">Logs the received payload, MPPS dataset, and final SQL for diagnostics.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_debug_desc">Logs the received payload, MPPS dataset, and final SQL for diagnostics.</p>
         </div>
       </div>
 
       <div class="border-t dark:border-gray-700 pt-8">
-        <h3 class="text-2xl font-bold mb-6">Listener</h3>
+        <h3 class="text-2xl font-bold mb-6" data-i18n="mpps_listener_section">Listener</h3>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div>
-            <label class="block font-semibold mb-2">MPPS AE Title</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_aet_label">MPPS AE Title</label>
             <input type="text" name="listener_aet" value="{{ mpps_cfg.get('listener', {}).get('aet', 'FLOWMPPS') }}" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
           </div>
           <div>
-            <label class="block font-semibold mb-2">Host</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_host_label">Host</label>
             <input type="text" name="listener_host" value="{{ mpps_cfg.get('listener', {}).get('host', '0.0.0.0') }}" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
           </div>
           <div>
-            <label class="block font-semibold mb-2">Port</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_port_label">Port</label>
             <input type="number" name="listener_port" value="{{ mpps_cfg.get('listener', {}).get('port', 4101) }}" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
           </div>
           <div>
-            <label class="block font-semibold mb-2">Calling AE Filter</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_calling_ae_label">Calling AE Filter</label>
             <div class="flex items-center gap-3 mb-2">
               <input type="checkbox" name="listener_accept_any_calling_aet" {% if mpps_cfg.get('listener', {}).get('accept_any_calling_aet', True) %}checked{% endif %}>
-              <span class="text-sm">Accept any calling AE</span>
+              <span class="text-sm" data-i18n="mpps_accept_any_ae">Accept any calling AE</span>
             </div>
             <input type="text" name="listener_calling_aet" value="{{ mpps_cfg.get('listener', {}).get('calling_aet', '') }}" placeholder="CONSOLE_AE" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
           </div>
         </div>
 
         <div class="mt-6">
-          <label class="block font-semibold mb-2">Test Payload JSON</label>
+          <label class="block font-semibold mb-2" data-i18n="mpps_test_payload_label">Test Payload JSON</label>
           <textarea name="test_payload_json" rows="6" placeholder='{\n  "PerformedProcedureStepStatus": "COMPLETED",\n  "PerformedProcedureStepID": "MPPS_TEST_001",\n  "PatientID": "123456",\n  "AccessionNumber": "ACC-20260313-001",\n  "StudyInstanceUID": "1.2.826.0.1.3680043.8.498.999.1",\n  "calling_ae": "MODALITY_AE"\n}' class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white font-mono text-sm">{{ mpps_cfg.get('test_payload_json', '{}') }}</textarea>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">Used by MPPS test in the Tests page.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_test_payload_desc">Used by MPPS test in the Tests page.</p>
         </div>
       </div>
 
       <button type="submit" class="fixed bottom-6 right-6 z-40 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-6 rounded-full shadow-2xl transition flex items-center gap-2">
         <i class="fas fa-save"></i>
-        <span>Save MPPS Settings</span>
+        <span data-i18n="mpps_save_settings_btn">Save MPPS Settings</span>
       </button>
     </form>
   </div>
 
   <div class="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-8">
     <div class="flex items-center justify-between mb-6">
-      <h3 class="text-2xl font-bold">MPPS Actions</h3>
+      <h3 class="text-2xl font-bold" data-i18n="mpps_actions_section">MPPS Actions</h3>
     </div>
 
     <div class="mb-6">
-      <label class="block font-semibold mb-2">Select Action</label>
+      <label class="block font-semibold mb-2" data-i18n="mpps_select_action_label">Select Action</label>
       <div class="flex items-center gap-2">
         <select id="action-selector" class="flex-1 px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white" onchange="loadActionFromSelect()">
-          <option value="">-- Select an action --</option>
+          <option value="" data-i18n="mpps_select_action_placeholder">-- Select an action --</option>
           {% for a in mpps_actions %}
           <option value="{{ a.get('id') }}" {% if selected_action_id == a.get('id') %}selected{% endif %}>[{{ 'ON' if a.get('enabled') else 'OFF' }}] {{ a.get('name') }} ({{ a.get('id') }})</option>
           {% endfor %}
         </select>
-        <button type="button" onclick="newAction()" class="bg-blue-600 hover:bg-blue-700 text-white w-12 h-12 rounded-lg font-bold text-xl">+</button>
+        <button type="button" onclick="newAction()" class="bg-blue-600 hover:bg-blue-700 text-white w-12 h-12 rounded-lg font-bold text-xl" data-i18n-title="mpps_new_action" title="New action">+</button>
       </div>
-      <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">Indicator: [ON] action enabled, [OFF] action disabled. All enabled actions execute simultaneously.</p>
+      <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_action_indicator_desc">Indicator: [ON] action enabled, [OFF] action disabled. All enabled actions execute simultaneously.</p>
     </div>
 
     <form method="post" action="/mpps-action/save" id="action-form" class="space-y-6">
       <input type="hidden" name="action_id" id="action_id" value="{{ selected_action.get('id', '') if selected_action else '' }}">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
-          <label class="block font-semibold mb-2">Action Name</label>
-          <input type="text" name="action_name" id="action_name" value="{{ selected_action.get('name', '') if selected_action else '' }}" placeholder="Update RIS on COMPLETED" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white" required>
+          <label class="block font-semibold mb-2" data-i18n="mpps_action_name_label">Action Name</label>
+          <input type="text" name="action_name" id="action_name" value="{{ selected_action.get('name', '') if selected_action else '' }}" placeholder="Update RIS on COMPLETED" data-i18n-placeholder="mpps_action_name_placeholder" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white" required>
         </div>
         <div>
-          <label class="block font-semibold mb-2">Mode</label>
+          <label class="block font-semibold mb-2" data-i18n="mpps_mode_label">Mode</label>
           {% set action_mode = selected_action.get('mode', 'none') if selected_action else 'none' %}
           <select name="action_mode" id="action_mode" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
-            <option value="none" {% if action_mode == 'none' %}selected{% endif %}>none</option>
+            <option value="none" {% if action_mode == 'none' %}selected{% endif %} data-i18n="mpps_mode_none">none</option>
             <option value="api" {% if action_mode == 'api' %}selected{% endif %}>api</option>
             <option value="sql" {% if action_mode == 'sql' %}selected{% endif %}>sql</option>
-            <option value="both" {% if action_mode == 'both' %}selected{% endif %}>both</option>
+            <option value="both" {% if action_mode == 'both' %}selected{% endif %} data-i18n="mpps_mode_both">both</option>
           </select>
         </div>
       </div>
@@ -151,52 +152,52 @@
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div class="flex items-center gap-3 mt-2">
           <input type="checkbox" name="action_enabled" id="action_enabled" {% if selected_action and selected_action.get('enabled', True) %}checked{% elif not selected_action %}checked{% endif %}>
-          <label for="action_enabled" class="font-semibold">Enable this action</label>
+          <label for="action_enabled" class="font-semibold" data-i18n="mpps_action_enabled_label">Enable this action</label>
         </div>
         <div class="flex items-center gap-3 mt-2">
           <input type="checkbox" name="action_include_raw_dataset" id="action_include_raw_dataset" {% if selected_action and selected_action.get('include_raw_dataset', True) %}checked{% elif not selected_action %}checked{% endif %}>
-          <label for="action_include_raw_dataset" class="font-semibold">Include raw dataset</label>
+          <label for="action_include_raw_dataset" class="font-semibold" data-i18n="mpps_include_raw_label">Include raw dataset</label>
         </div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         {% set action_triggers = selected_action.get('trigger_events', ['N-CREATE','N-SET']) if selected_action else ['N-CREATE','N-SET'] %}
         <div>
-          <label class="block font-semibold mb-2">Trigger Events</label>
+          <label class="block font-semibold mb-2" data-i18n="mpps_trigger_events_label">Trigger Events</label>
           <div class="flex gap-6 items-center h-[52px]">
             <label class="inline-flex items-center gap-2"><input type="checkbox" name="action_trigger_events" value="N-CREATE" {% if 'N-CREATE' in action_triggers %}checked{% endif %}>N-CREATE</label>
             <label class="inline-flex items-center gap-2"><input type="checkbox" name="action_trigger_events" value="N-SET" {% if 'N-SET' in action_triggers %}checked{% endif %}>N-SET</label>
           </div>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_trigger_events_desc">
             N-CREATE: initial MPPS creation by the modality. N-SET: status/data updates for an existing MPPS.
           </p>
         </div>
         <div>
-          <label class="block font-semibold mb-2">Trigger Statuses</label>
+          <label class="block font-semibold mb-2" data-i18n="mpps_trigger_statuses_label">Trigger Statuses</label>
           {% set selected_statuses = selected_action.get('trigger_statuses', []) if selected_action else [] %}
           <select name="action_trigger_statuses" id="action_trigger_statuses" multiple class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white min-h-[120px]">
             <option value="IN PROGRESS" {% if 'IN PROGRESS' in selected_statuses %}selected{% endif %}>IN PROGRESS</option>
             <option value="COMPLETED" {% if 'COMPLETED' in selected_statuses %}selected{% endif %}>COMPLETED</option>
             <option value="DISCONTINUED" {% if 'DISCONTINUED' in selected_statuses %}selected{% endif %}>DISCONTINUED</option>
           </select>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">Hold Ctrl (or Cmd) to select multiple statuses.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_trigger_statuses_desc">Hold Ctrl (or Cmd) to select multiple statuses.</p>
         </div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
-          <label class="block font-semibold mb-2">Exam Type Filter</label>
+          <label class="block font-semibold mb-2" data-i18n="mpps_modality_filter_label">Exam Type Filter</label>
           {% set modality_mode = selected_action.get('modality_filter_mode', 'ANY') if selected_action else 'ANY' %}
           <select name="action_modality_filter_mode" id="action_modality_filter_mode" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
-            <option value="ANY" {% if modality_mode == 'ANY' %}selected{% endif %}>ANY (any modality)</option>
+            <option value="ANY" {% if modality_mode == 'ANY' %}selected{% endif %} data-i18n="mpps_modality_any">ANY (any modality)</option>
             <option value="CT" {% if modality_mode == 'CT' %}selected{% endif %}>CT</option>
             <option value="CR" {% if modality_mode == 'CR' %}selected{% endif %}>CR</option>
             <option value="CUSTOM" {% if modality_mode == 'CUSTOM' %}selected{% endif %}>CUSTOM</option>
           </select>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">Filter execution by DICOM Modality tag.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_modality_filter_desc">Filter execution by DICOM Modality tag.</p>
         </div>
         <div id="custom-modalities-wrap">
-          <label class="block font-semibold mb-2">Custom Modalities (CSV)</label>
+          <label class="block font-semibold mb-2" data-i18n="mpps_custom_modalities_label">Custom Modalities (CSV)</label>
           <input
             type="text"
             name="action_trigger_modalities"
@@ -205,20 +206,20 @@
             placeholder="MR, US, XA"
             class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white"
           >
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">Used only when filter mode is CUSTOM.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-2" data-i18n="mpps_custom_modalities_desc">Used only when filter mode is CUSTOM.</p>
         </div>
       </div>
 
       <div id="api-settings-block" class="border-t dark:border-gray-700 pt-6">
-        <h4 class="text-xl font-bold mb-4">API Settings</h4>
+        <h4 class="text-xl font-bold mb-4" data-i18n="mpps_api_section">API Settings</h4>
         {% set api_cfg = selected_action.get('api', {}) if selected_action else {} %}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div>
-            <label class="block font-semibold mb-2">API URL</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_api_url_label">API URL</label>
             <input type="text" name="action_api_url" id="action_api_url" value="{{ api_cfg.get('url', '') }}" placeholder="https://example.local/mpps" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
           </div>
           <div>
-            <label class="block font-semibold mb-2">API Method</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_api_method_label">API Method</label>
             {% set api_method = api_cfg.get('method', 'POST') %}
             <select name="action_api_method" id="action_api_method" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
               <option value="POST" {% if api_method == 'POST' %}selected{% endif %}>POST</option>
@@ -227,59 +228,57 @@
             </select>
           </div>
           <div>
-            <label class="block font-semibold mb-2">API Timeout (seconds)</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_api_timeout_label">API Timeout (seconds)</label>
             <input type="number" name="action_api_timeout_seconds" id="action_api_timeout_seconds" value="{{ api_cfg.get('timeout_seconds', 10) }}" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white">
           </div>
           <div>
-            <label class="block font-semibold mb-2">API Headers (JSON)</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_api_headers_label">API Headers (JSON)</label>
             <textarea name="action_api_headers_json" id="action_api_headers_json" rows="4" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white font-mono text-sm">{{ api_cfg.get('headers_json', '{}') }}</textarea>
           </div>
         </div>
         <div class="mt-6">
-          <label class="block font-semibold mb-2">API Payload Template (JSON)</label>
+          <label class="block font-semibold mb-2" data-i18n="mpps_api_payload_label">API Payload Template (JSON)</label>
           <textarea name="action_api_payload_template_json" id="action_api_payload_template_json" rows="6" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white font-mono text-sm">{{ api_cfg.get('payload_template_json', '{}') }}</textarea>
         </div>
       </div>
 
       <div id="sql-settings-block" class="border-t dark:border-gray-700 pt-6">
-        <h4 class="text-xl font-bold mb-4">SQL Settings</h4>
+        <h4 class="text-xl font-bold mb-4" data-i18n="mpps_sql_section">SQL Settings</h4>
         <div class="mb-4 p-4 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 text-sm text-blue-900 dark:text-blue-100">
-          <p class="font-semibold mb-2">Placeholders de tags MPPS para SQL</p>
+          <p class="font-semibold mb-2" data-i18n="mpps_sql_help_title">MPPS tag placeholders for SQL</p>
           <p class="mb-2">
-            Você pode usar chaves dinâmicas no SQL em dois formatos:
-            <code class="px-1 rounded bg-white/60 dark:bg-black/30">:PatientID</code> ou
-            <code class="px-1 rounded bg-white/60 dark:bg-black/30">{{'{{PatientID}}'}}</code>.
+            <span data-i18n="mpps_sql_help_formats">You can use dynamic keys in SQL in two formats:</span>
+            <code class="px-1 rounded bg-white/60 dark:bg-black/30">:PatientID</code> |
+            <code class="px-1 rounded bg-white/60 dark:bg-black/30">{{'{{PatientID}}'}}</code>
           </p>
           <p class="mb-2">
-            Exemplos comuns: <code>:PatientID</code>, <code>:AccessionNumber</code>, <code>:PerformedProcedureStepStatus</code>,
+            <span data-i18n="mpps_sql_help_examples">Common examples:</span> <code>:PatientID</code>, <code>:AccessionNumber</code>, <code>:PerformedProcedureStepStatus</code>,
             <code>:PerformedProcedureStepID</code>, <code>:StudyInstanceUID</code>, <code>:Modality</code>, <code>:calling_ae</code>,
             <code>:called_ae</code>, <code>:affected_sop_instance_uid</code>, <code>:_event_type</code>.
           </p>
-          <p>
-            A substituição é aplicada antes da execução da query, então funciona da mesma forma para Oracle, MySQL e PostgreSQL.
-          </p>
+          <p data-i18n="mpps_sql_help_safety">Values are escaped automatically and always inserted as SQL text, so a value sent by the modality cannot change the statement. Works the same way on Oracle, MySQL and PostgreSQL.</p>
         </div>
         {% set sql_cfg = selected_action.get('sql', {}) if selected_action else {} %}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div>
-            <label class="block font-semibold mb-2">SQL on N-CREATE</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_sql_n_create_label">SQL on N-CREATE</label>
             <textarea name="action_sql_on_n_create" id="action_sql_on_n_create" rows="7" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white font-mono text-sm">{{ sql_cfg.get('on_n_create', '') }}</textarea>
           </div>
           <div>
-            <label class="block font-semibold mb-2">SQL on N-SET</label>
+            <label class="block font-semibold mb-2" data-i18n="mpps_sql_n_set_label">SQL on N-SET</label>
             <textarea name="action_sql_on_n_set" id="action_sql_on_n_set" rows="7" class="w-full px-4 py-3 border-2 border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white font-mono text-sm">{{ sql_cfg.get('on_n_set', '') }}</textarea>
           </div>
         </div>
       </div>
 
       <div class="flex gap-4 justify-end pt-4">
-        <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-8 rounded-lg transition">Save Action</button>
+        <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-8 rounded-lg transition" data-i18n="mpps_save_action_btn">Save Action</button>
       </div>
     </form>
 
     <div class="mt-4 flex justify-end">
       <form id="delete-action-form" method="post" action="/mpps-action/delete/{{ selected_action_id or '' }}" onsubmit="return confirmDeleteAction();">
-        <button type="submit" id="delete-action-btn" class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-8 rounded-lg transition" {% if not selected_action_id %}disabled{% endif %}>Delete Action</button>
+        <button type="submit" id="delete-action-btn" class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-8 rounded-lg transition" {% if not selected_action_id %}disabled{% endif %} data-i18n="mpps_delete_action_btn">Delete Action</button>
       </form>
     </div>
   </div>
@@ -293,13 +292,13 @@
       const resp = await fetch(`/action/mpps/${cmd}`, { method: 'POST' });
       const data = await resp.json();
       if (data.ok) {
-        showNotification(data.msg || `MPPS ${cmd} success`, 'success', 5000);
+        showNotification(data.msg || `MPPS ${cmd} ${t('action_success')}`, 'success', 5000);
       } else {
-        showNotification(data.msg || `MPPS ${cmd} failed`, 'error', 7000);
+        showNotification(data.msg || `MPPS ${cmd} ${t('action_failed')}`, 'error', 7000);
       }
       setTimeout(() => window.location.reload(), 900);
     } catch (e) {
-      showNotification(`MPPS ${cmd} error: ${e.message}`, 'error', 7000);
+      showNotification(`MPPS ${cmd} ${t('action_error')}: ${e.message}`, 'error', 7000);
     } finally {
       if (typeof hideLoadingBar === 'function') { hideLoadingBar(); }
       window._showLoadingBar = false;
@@ -309,10 +308,10 @@
   function confirmDeleteAction() {
     const actionId = document.getElementById('action_id').value;
     if (!actionId) {
-      showNotification('Select an action first.', 'error', 4000);
+      showNotification(t('mpps_select_action_first'), 'error', 4000);
       return false;
     }
-    return confirm(`Delete action "${actionId}"?`);
+    return confirm(`${t('mpps_confirm_delete')} "${actionId}"?`);
   }
 
   function newAction() {
@@ -379,7 +378,7 @@
       const resp = await fetch(`/mpps-action/get/${encodeURIComponent(actionId)}`);
       const data = await resp.json();
       if (!data.ok) {
-        showNotification(data.message || 'Action load failed', 'error', 5000);
+        showNotification(data.message || t('mpps_action_load_failed'), 'error', 5000);
         return;
       }
       const a = data.action || {};
@@ -422,7 +421,7 @@
       applyActionModeVisibility();
       applyModalityFilterVisibility();
     } catch (e) {
-      showNotification(`Action load error: ${e.message}`, 'error', 5000);
+      showNotification(`${t('mpps_action_load_failed')}: ${e.message}`, 'error', 5000);
     } finally {
       if (typeof hideLoadingBar === 'function') { hideLoadingBar(); }
     }
@@ -454,5 +453,146 @@
     applyActionModeVisibility();
     applyModalityFilterVisibility();
   });
+  function closeNotification() {
+    const notif = document.getElementById('notification');
+    if (notif) {
+      notif.classList.remove('notification-enter');
+      notif.classList.add('notification-exit');
+      setTimeout(() => notif.remove(), 300);
+    }
+  }
+
+  {% if notice %}
+  setTimeout(closeNotification, 5000);
+  {% endif %}
+
+  // Page translations (same pattern as printer_config.html): Portuguese for
+  // "pt", English for every other language until a native translation exists.
+  (function () {
+    if (typeof translations === 'undefined') return;
+    const pt = {
+      mpps_page_title: 'Configuração MPPS',
+      mpps_title_help: 'Para executar ações de UPDATE, o usuário do banco configurado precisa ter permissão de escrita/UPDATE.',
+      mpps_start_btn: 'Iniciar MPPS', mpps_stop_btn: 'Parar MPPS', mpps_restart_btn: 'Reiniciar MPPS',
+      mpps_enable_label: 'Habilitar MPPS',
+      mpps_enable_desc: 'Liga/desliga o listener MPPS e as ações.',
+      mpps_start_with_worklist_label: 'Iniciar com o Worklist',
+      mpps_start_with_worklist_desc: 'Quando habilitado, o MPPS inicia automaticamente ao iniciar/reiniciar o MWL.',
+      mpps_debug_label: 'Saída de depuração',
+      mpps_debug_desc: 'Registra no log o payload recebido, o dataset MPPS e o SQL final, para diagnóstico.',
+      mpps_listener_section: 'Listener',
+      mpps_aet_label: 'AE Title do MPPS', mpps_host_label: 'Host', mpps_port_label: 'Porta',
+      mpps_calling_ae_label: 'Filtro de AE chamador',
+      mpps_accept_any_ae: 'Aceitar qualquer AE chamador',
+      mpps_test_payload_label: 'Payload JSON de teste',
+      mpps_test_payload_desc: 'Usado pelo teste de MPPS na página Testes.',
+      mpps_save_settings_btn: 'Salvar configurações MPPS',
+      mpps_actions_section: 'Ações MPPS',
+      mpps_select_action_label: 'Selecionar ação',
+      mpps_select_action_placeholder: '-- Selecione uma ação --',
+      mpps_new_action: 'Nova ação',
+      mpps_action_indicator_desc: 'Indicador: [ON] ação habilitada, [OFF] ação desabilitada. Todas as ações habilitadas são executadas simultaneamente.',
+      mpps_action_name_label: 'Nome da ação',
+      mpps_action_name_placeholder: 'Atualizar RIS ao concluir (COMPLETED)',
+      mpps_mode_label: 'Modo', mpps_mode_none: 'nenhuma', mpps_mode_both: 'API + SQL',
+      mpps_action_enabled_label: 'Habilitar esta ação',
+      mpps_include_raw_label: 'Incluir dataset bruto',
+      mpps_trigger_events_label: 'Eventos de disparo',
+      mpps_trigger_events_desc: 'N-CREATE: criação inicial do MPPS pela modalidade. N-SET: atualizações de status/dados de um MPPS existente.',
+      mpps_trigger_statuses_label: 'Status de disparo',
+      mpps_trigger_statuses_desc: 'Segure Ctrl (ou Cmd) para selecionar vários status.',
+      mpps_modality_filter_label: 'Filtro por tipo de exame',
+      mpps_modality_any: 'ANY (qualquer modalidade)',
+      mpps_modality_filter_desc: 'Filtra a execução pela tag DICOM Modality.',
+      mpps_custom_modalities_label: 'Modalidades personalizadas (CSV)',
+      mpps_custom_modalities_desc: 'Usado somente quando o modo do filtro é CUSTOM.',
+      mpps_api_section: 'Configurações da API',
+      mpps_api_url_label: 'URL da API', mpps_api_method_label: 'Método da API',
+      mpps_api_timeout_label: 'Timeout da API (segundos)',
+      mpps_api_headers_label: 'Cabeçalhos da API (JSON)',
+      mpps_api_payload_label: 'Template do payload da API (JSON)',
+      mpps_sql_section: 'Configurações SQL',
+      mpps_sql_help_title: 'Placeholders de tags MPPS para SQL',
+      mpps_sql_help_formats: 'Você pode usar chaves dinâmicas no SQL em dois formatos:',
+      mpps_sql_help_examples: 'Exemplos comuns:',
+      mpps_sql_help_safety: 'Os valores são escapados automaticamente e sempre inseridos como texto SQL, então um valor enviado pela modalidade não consegue alterar o comando. Funciona da mesma forma no Oracle, MySQL e PostgreSQL.',
+      mpps_sql_n_create_label: 'SQL no N-CREATE', mpps_sql_n_set_label: 'SQL no N-SET',
+      mpps_save_action_btn: 'Salvar ação', mpps_delete_action_btn: 'Excluir ação',
+      mpps_select_action_first: 'Selecione uma ação primeiro.',
+      mpps_confirm_delete: 'Excluir a ação',
+      mpps_action_load_failed: 'Falha ao carregar a ação',
+      mpps_notice_config_saved: 'Configurações MPPS salvas',
+      mpps_notice_config_save_error: 'Erro ao salvar configurações MPPS',
+      mpps_notice_action_saved: 'Ação salva',
+      mpps_notice_action_save_error: 'Erro ao salvar a ação',
+      mpps_notice_action_deleted: 'Ação excluída',
+      mpps_notice_action_not_found: 'Ação não encontrada',
+      mpps_notice_action_delete_error: 'Erro ao excluir a ação'
+    };
+
+    const en = {
+      mpps_page_title: 'MPPS Configuration',
+      mpps_title_help: 'To execute UPDATE actions, the configured database user must have write/UPDATE permission.',
+      mpps_start_btn: 'Start MPPS', mpps_stop_btn: 'Stop MPPS', mpps_restart_btn: 'Restart MPPS',
+      mpps_enable_label: 'Enable MPPS',
+      mpps_enable_desc: 'Turn MPPS listener and actions on/off.',
+      mpps_start_with_worklist_label: 'Start with Worklist',
+      mpps_start_with_worklist_desc: 'When enabled, MPPS starts automatically on MWL start/restart.',
+      mpps_debug_label: 'Debug Output',
+      mpps_debug_desc: 'Logs the received payload, MPPS dataset, and final SQL for diagnostics.',
+      mpps_listener_section: 'Listener',
+      mpps_aet_label: 'MPPS AE Title', mpps_host_label: 'Host', mpps_port_label: 'Port',
+      mpps_calling_ae_label: 'Calling AE Filter',
+      mpps_accept_any_ae: 'Accept any calling AE',
+      mpps_test_payload_label: 'Test Payload JSON',
+      mpps_test_payload_desc: 'Used by MPPS test in the Tests page.',
+      mpps_save_settings_btn: 'Save MPPS Settings',
+      mpps_actions_section: 'MPPS Actions',
+      mpps_select_action_label: 'Select Action',
+      mpps_select_action_placeholder: '-- Select an action --',
+      mpps_new_action: 'New action',
+      mpps_action_indicator_desc: 'Indicator: [ON] action enabled, [OFF] action disabled. All enabled actions execute simultaneously.',
+      mpps_action_name_label: 'Action Name',
+      mpps_action_name_placeholder: 'Update RIS on COMPLETED',
+      mpps_mode_label: 'Mode', mpps_mode_none: 'none', mpps_mode_both: 'API + SQL',
+      mpps_action_enabled_label: 'Enable this action',
+      mpps_include_raw_label: 'Include raw dataset',
+      mpps_trigger_events_label: 'Trigger Events',
+      mpps_trigger_events_desc: 'N-CREATE: initial MPPS creation by the modality. N-SET: status/data updates for an existing MPPS.',
+      mpps_trigger_statuses_label: 'Trigger Statuses',
+      mpps_trigger_statuses_desc: 'Hold Ctrl (or Cmd) to select multiple statuses.',
+      mpps_modality_filter_label: 'Exam Type Filter',
+      mpps_modality_any: 'ANY (any modality)',
+      mpps_modality_filter_desc: 'Filter execution by DICOM Modality tag.',
+      mpps_custom_modalities_label: 'Custom Modalities (CSV)',
+      mpps_custom_modalities_desc: 'Used only when filter mode is CUSTOM.',
+      mpps_api_section: 'API Settings',
+      mpps_api_url_label: 'API URL', mpps_api_method_label: 'API Method',
+      mpps_api_timeout_label: 'API Timeout (seconds)',
+      mpps_api_headers_label: 'API Headers (JSON)',
+      mpps_api_payload_label: 'API Payload Template (JSON)',
+      mpps_sql_section: 'SQL Settings',
+      mpps_sql_help_title: 'MPPS tag placeholders for SQL',
+      mpps_sql_help_formats: 'You can use dynamic keys in SQL in two formats:',
+      mpps_sql_help_examples: 'Common examples:',
+      mpps_sql_help_safety: 'Values are escaped automatically and always inserted as SQL text, so a value sent by the modality cannot change the statement. Works the same way on Oracle, MySQL and PostgreSQL.',
+      mpps_sql_n_create_label: 'SQL on N-CREATE', mpps_sql_n_set_label: 'SQL on N-SET',
+      mpps_save_action_btn: 'Save Action', mpps_delete_action_btn: 'Delete Action',
+      mpps_select_action_first: 'Select an action first.',
+      mpps_confirm_delete: 'Delete action',
+      mpps_action_load_failed: 'Action load failed',
+      mpps_notice_config_saved: 'MPPS settings saved',
+      mpps_notice_config_save_error: 'Error saving MPPS settings',
+      mpps_notice_action_saved: 'Action saved',
+      mpps_notice_action_save_error: 'Error saving action',
+      mpps_notice_action_deleted: 'Action deleted',
+      mpps_notice_action_not_found: 'Action not found',
+      mpps_notice_action_delete_error: 'Error deleting action'
+    };
+
+    ['pt', 'en', 'fr', 'es', 'zh', 'ru', 'ja', 'it', 'tr', 'fil'].forEach((lang) => {
+      translations[lang] = Object.assign({}, translations[lang] || {}, lang === 'pt' ? pt : en);
+    });
+  })();
 </script>
 {% endblock %}

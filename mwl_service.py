@@ -2,20 +2,9 @@
 # mwl_server_corrected.py
 import logging
 import logging.handlers
-# Prefer cx_Oracle (mais compatível) e fallback para oracledb
-try:
-    import cx_Oracle as _dbmod
-    ORACLE_DB_MODULE = _dbmod
-    ORACLE_DRIVER_NAME = 'cx_Oracle'
-except Exception:
-    try:
-        import oracledb as _dbmod
-        ORACLE_DB_MODULE = _dbmod
-        ORACLE_DRIVER_NAME = 'oracledb'
-    except Exception:
-        ORACLE_DB_MODULE = None
-        ORACLE_DRIVER_NAME = None
 import os
+import threading
+import time
 import unidecode
 import sys
 import atexit
@@ -23,9 +12,10 @@ import json
 from pathlib import Path
 
 from flowworklist_paths import DATA_ROOT, ensure_data_layout
+import flowworklist_db
 
 from logging.handlers import RotatingFileHandler
-from typing import List, Dict, Any, Tuple
+from typing import Any, Dict, List, Optional
 from datetime import datetime
 
 # Workaround for broken NumPy builds on some Windows/Python setups.
@@ -372,91 +362,24 @@ DB_PASSWORD = DB_CFG.get("password")
 DB_DSN = DB_CFG.get("dsn")
 SQL_QUERY = DB_CFG.get("query")
 
+
+def _cache_seconds(value: Any, default: float = 10.0) -> float:
+    try:
+        return max(0.0, float(default if value is None else value))
+    except (TypeError, ValueError):
+        return default
+
+
+# Every C-FIND runs the full worklist query (the query is free-form and its
+# columns are positional, so filters cannot be pushed into SQL). Results are
+# shared for a few seconds so a burst of modalities costs one DB round-trip.
+# database.cache_seconds = 0 disables the cache.
+WORKLIST_CACHE_SECONDS = _cache_seconds(DB_CFG.get("cache_seconds"))
+
 # --- VIRTUAL DICOM PRINTER CONFIG ---
 DICOM_PRINTER_CFG = config.get("dicom_printer", {}) if isinstance(config.get("dicom_printer"), dict) else {}
 DICOM_PRINTER_ENABLED = bool(DICOM_PRINTER_CFG.get("enabled", False))
 
-
-
-def _parse_dsn_ip_port_db(dsn_str: str, default_port: int) -> Tuple[str, int, str]:
-    try:
-        host_part, dbname = dsn_str.split('/', 1)
-        if ':' in host_part:
-            host, port = host_part.split(':', 1)
-            return host.strip(), int(port), dbname.strip()
-        return host_part.strip(), default_port, dbname.strip()
-    except Exception:
-        return None, None, None
-
-
-def _connect_oracle_with_fallback(user: str, password: str, dsn: str):
-    """Connect to Oracle and fallback to thick mode for DPY-3015 when needed."""
-    if ORACLE_DB_MODULE is None:
-        raise RuntimeError("Oracle driver is not available")
-
-    # cx_Oracle is thick mode by nature.
-    if ORACLE_DRIVER_NAME == 'cx_Oracle':
-        return ORACLE_DB_MODULE.connect(user=user, password=password, dsn=dsn)
-
-    # python-oracledb: try thin first
-    try:
-        return ORACLE_DB_MODULE.connect(user=user, password=password, dsn=dsn)
-    except Exception as first_err:
-        if 'DPY-3015' not in str(first_err):
-            raise
-
-        # Build candidate lib dirs for thick mode.
-        candidates = []
-        cfg_dir = (DB_CFG.get('oracle_client_lib_dir') or '').strip()
-        env_dir = (os.environ.get('ORACLE_CLIENT_LIB_DIR') or '').strip()
-        if cfg_dir:
-            candidates.append(cfg_dir)
-        if env_dir and env_dir not in candidates:
-            candidates.append(env_dir)
-
-        # Try PATH-based initialization without explicit lib_dir.
-        candidates.append("")
-
-        # Try common Windows folders if present.
-        for probe in (
-            r"C:\oracle\instantclient_21_15",
-            r"C:\oracle\instantclient_23_0",
-            r"C:\instantclient_21_14",
-            r"C:\instantclient_21_13",
-            r"C:\instantclient_19_22",
-            r"C:\oracle\instantclient_21_14",
-            r"C:\oracle\instantclient_21_13",
-            r"C:\oracle\instantclient_19_22",
-        ):
-            if probe not in candidates and os.path.isdir(probe):
-                candidates.append(probe)
-
-        for lib_dir in candidates:
-            try:
-                if lib_dir:
-                    ORACLE_DB_MODULE.init_oracle_client(lib_dir=lib_dir)
-                else:
-                    ORACLE_DB_MODULE.init_oracle_client()
-            except Exception as init_err:
-                init_msg = str(init_err).lower()
-                if 'already initialized' not in init_msg:
-                    continue
-            try:
-                return ORACLE_DB_MODULE.connect(user=user, password=password, dsn=dsn)
-            except Exception:
-                continue
-
-        # Last fallback: try cx_Oracle if available in this environment.
-        try:
-            import cx_Oracle  # type: ignore
-            return cx_Oracle.connect(user=user, password=password, dsn=dsn)
-        except Exception:
-            raise RuntimeError(
-                "DPY-3015: thin mode unsupported password verifier. "
-                "Could not initialize Oracle thick mode automatically. "
-                "Set database.oracle_client_lib_dir (or ORACLE_CLIENT_LIB_DIR) to Instant Client path, "
-                "or install cx_Oracle with Oracle Instant Client."
-            ) from first_err
 
 
 def _translate_query_for_mysql(query: str) -> str:
@@ -497,66 +420,43 @@ def _translate_query_for_postgres(query: str) -> str:
 
 
 class WorklistProvider:
-    """Flexible provider supporting Oracle, PostgreSQL, and MySQL based on config."""
+    """Runs the configured worklist query for every C-FIND.
+
+    pynetdicom serves each association in its own thread, so the single cached
+    connection is guarded by a lock. A connection that fails is discarded and
+    reopened, instead of answering every later C-FIND with an empty list.
+    """
+    COLUMN_NAMES = (
+        'nm_paciente', 'cd_paciente', 'nascimento', 'tp_sexo', 'exame_descricao',
+        'exame_id', 'exame_data', 'exame_hora', 'medico_responsavel', 'modalidade',
+        'prioridade', 'tp_atendimento', 'cd_atendimento', 'unidade',
+        'procedure_code_value', 'code_meaning', 'code_scheme_designator',
+    )
+
     def __init__(self):
         self.conn = None
-        self.db_type = DB_TYPE
+        self.db_type = flowworklist_db.normalize_db_type(DB_TYPE)
         self.driver = None
+        self._lock = threading.Lock()
+        self._cache: Optional[List[Dict[str, Any]]] = None
+        self._cache_at = 0.0
 
     def connect(self) -> bool:
+        self.disconnect()
         try:
-            if not DB_USER or not DB_DSN:
-                logging.error(t('db_config_incomplete'))
-                return False
-
-            if self.db_type == 'oracle':
-                # Tentando conectar a Oracle
-                if ORACLE_DB_MODULE is None:
-                    logging.error(t('db_driver_missing', db='Oracle'))
-                    return False
-                
-                self.conn = _connect_oracle_with_fallback(DB_USER, DB_PASSWORD, DB_DSN)
-                self.driver = 'oracle'
-            # Conexão Oracle estabelecida
-                return True
-
-            if self.db_type in ('postgres', 'postgresql'):
-                # Tentando conectar a PostgreSQL
-                try:
-                    import psycopg2
-                except Exception as e:
-                    logging.error(t('db_driver_missing', db='PostgreSQL') + f" {e}")
-                    return False
-                host, port, dbname = _parse_dsn_ip_port_db(DB_DSN, 5432)
-                if not host:
-                    logging.error(t('db_dsn_invalid', db='PostgreSQL'))
-                    return False
-                self.conn = psycopg2.connect(host=host, port=port, dbname=dbname, user=DB_USER, password=DB_PASSWORD)
-                self.driver = 'postgres'
-            # Conexão PostgreSQL estabelecida
-                return True
-
-            if self.db_type == 'mysql':
-                # Tentando conectar a MySQL
-                try:
-                    import pymysql
-                except Exception as e:
-                    logging.error(t('db_driver_missing', db='MySQL') + f" {e}")
-                    return False
-                host, port, dbname = _parse_dsn_ip_port_db(DB_DSN, 3306)
-                if not host:
-                    logging.error(t('db_dsn_invalid', db='MySQL'))
-                    return False
-                self.conn = pymysql.connect(host=host, port=port, user=DB_USER, password=DB_PASSWORD, database=dbname)
-                self.driver = 'mysql'
-            # Conexão MySQL estabelecida
-                return True
-
-            logging.error(t('db_type_not_supported', db=self.db_type))
-            return False
+            self.driver, self.conn = flowworklist_db.connect({**DB_CFG, "type": self.db_type})
+            return True
+        except flowworklist_db.DatabaseConfigError as e:
+            logging.error("%s %s", t('db_config_incomplete'), e)
+        except ImportError as e:
+            logging.error("%s %s", t('db_driver_missing', db=self.db_type), e)
         except Exception as e:
             logging.error(t('db_connect_error', db=self.db_type, err=e))
-            return False
+        return False
+
+    def disconnect(self) -> None:
+        flowworklist_db.close_quietly(self.conn)
+        self.conn = None
 
     def _effective_query(self) -> str:
         q = SQL_QUERY
@@ -564,67 +464,73 @@ class WorklistProvider:
             if 'TO_CHAR' in (q or '').upper() or 'DECODE(' in (q or '').upper():
                 logging.warning("Traduzindo SQL Oracle->MySQL para funções comuns (TO_CHAR, DECODE). Verifique resultados.")
             return _translate_query_for_mysql(q)
-        if self.db_type in ('postgres', 'postgresql'):
+        if self.db_type == 'postgres':
             return _translate_query_for_postgres(q)
         return q
 
-    def get_worklist_items(self) -> List[Dict[str, Any]]:
-        if not self.conn and not self.connect():
-            return []
-        if not all([DB_USER, DB_PASSWORD, DB_DSN, SQL_QUERY]):
-            logging.error("Configuração de banco incompleta no config.json")
-            sys.exit(1)
-        cursor = None
+    def _run_query(self) -> List[Dict[str, Any]]:
+        # Columns are mapped by POSITION (names are ignored); see SQL_QUERY_GUIDE.md.
+        cursor = self.conn.cursor()
         try:
-            cursor = self.conn.cursor()
-            q = self._effective_query()
-            cursor.execute(q)
-            
-            # Map columns by INDEX order (column names are ignored)
-            # Expected column order from production query:
-            # 1. nm_paciente, 2. cd_paciente, 3. nascimento, 4. tp_sexo, 5. exame_descricao,
-            # 6. exame_id, 7. exame_data, 8. exame_hora, 9. medico_responsavel, 10. modalidade,
-            # 11. prioridade, 12. tp_atendimento, 13. cd_atendimento, 14. unidade,
-            # 15. procedure_code_value, 16. code_meaning, 17. code_scheme_designator
-            
-            col_names = [
-                'nm_paciente', 'cd_paciente', 'nascimento', 'tp_sexo', 'exame_descricao',
-                'exame_id', 'exame_data', 'exame_hora', 'medico_responsavel', 'modalidade',
-                'prioridade', 'tp_atendimento', 'cd_atendimento', 'unidade',
-                'procedure_code_value', 'code_meaning', 'code_scheme_designator'
-            ]
-            
+            cursor.execute(self._effective_query())
             results = []
             row_count = 0
             for row in cursor:
                 row_count += 1
-                
-                # Validate column count
-                if len(row) != 17:
-                    logging.error(f"Query returned {len(row)} columns, expected 17. Row {row_count} skipped. Check SQL_QUERY_GUIDE.md")
+                if len(row) != len(self.COLUMN_NAMES):
+                    logging.error(f"Query returned {len(row)} columns, expected {len(self.COLUMN_NAMES)}. Row {row_count} skipped. Check SQL_QUERY_GUIDE.md")
                     continue
-                
-                # Map positional values to column names
-                row_dict = {}
-                for i, col_name in enumerate(col_names):
-                    if i < len(row):
-                        row_dict[col_name] = row[i]
-                    else:
-                        row_dict[col_name] = None
-                results.append(row_dict)
-            
+                results.append(dict(zip(self.COLUMN_NAMES, row)))
             if row_count > 0:
                 logging.info(f"Query executed successfully. {len(results)} valid items found ({row_count} rows fetched).")
             return results
-        except Exception as e:
-            logging.error(t('sql_exec_error', err=e))
-            return []
         finally:
             try:
-                if cursor:
-                    cursor.close()
+                cursor.close()
             except Exception:
                 pass
+            # End the read transaction: otherwise MySQL (REPEATABLE READ) keeps
+            # serving the first snapshot forever and PostgreSQL stays "idle in transaction".
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+
+    def get_worklist_items(self) -> List[Dict[str, Any]]:
+        if not SQL_QUERY:
+            logging.error("Configuração de banco incompleta no config.json: database.query vazio")
+            return []
+        with self._lock:
+            if (self._cache is not None and WORKLIST_CACHE_SECONDS > 0
+                    and time.monotonic() - self._cache_at < WORKLIST_CACHE_SECONDS):
+                return list(self._cache)
+            rows = self._query_with_reconnect()
+            if rows is not None:
+                self._cache, self._cache_at = rows, time.monotonic()
+            return list(rows or [])
+
+    def _query_with_reconnect(self) -> Optional[List[Dict[str, Any]]]:
+        """Run the query; None means it failed (failures are never cached)."""
+        reused = self.conn is not None
+        if not reused and not self.connect():
+            return None
+        try:
+            return self._run_query()
+        except Exception as e:
+            logging.error(t('sql_exec_error', err=e))
+            self.disconnect()
+            if not reused:
+                return None
+        # The cached connection may have been dropped by the server
+        # (timeout, DB restart): retry once on a fresh connection.
+        if not self.connect():
+            return None
+        try:
+            return self._run_query()
+        except Exception as e:
+            logging.error(t('sql_exec_error', err=e))
+            self.disconnect()
+            return None
 
 # --- FUNCAO DE LIMPEZA DAS STRINGS
 

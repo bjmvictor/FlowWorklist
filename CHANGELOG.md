@@ -4,6 +4,14 @@ All notable changes to FlowWorklist are documented here.
 
 ## Unreleased
 
+- The worklist now starts automatically with the web interface (`runtime.autostart_services`, default on) and a watchdog restarts MWL/MPPS if they crash (`runtime.watchdog_interval_seconds`).
+- Fixed installed packages not recognising their own MWL/MPPS processes (start reported a failure, stop could not find the process).
+- Security: MPPS SQL and API placeholders are now escaped by position, preventing SQL and JSON injection from modality data.
+- MWL: thread-safe database access, automatic reconnection, fresh data on MySQL/PostgreSQL long-lived connections, and a short shared result cache (`database.cache_seconds`).
+- One database connection layer for MWL, MPPS actions and the database test.
+- MPPS page fully translated (Portuguese and English); Oracle Instant Client folder can be set on Linux.
+- Release packages are built and attached automatically when a GitHub Release is published.
+- Documentation reorganised around a single step-by-step deployment guide.
 - Added configuration-driven automatic MWL/MPPS startup for production services.
 - Disabled Flask debug mode and the development reloader by default.
 - Improved dashboard navigation and page-load performance.

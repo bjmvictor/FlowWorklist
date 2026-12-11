@@ -13,6 +13,8 @@ hiddenimports = [
     "dicom_printer_service",
     "flow",
     "mpps_actions",
+    "flowworklist_db",
+    "flowworklist_utils",
     "oracledb",
     "psycopg2",
     "pymysql",

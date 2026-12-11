@@ -1,190 +1,153 @@
-# Production deployment
+# Deployment guide
 
-This is the canonical production guide. For a local first run, use the [README](../README.md). For packaging, use the [Build Guide](BUILD_GUIDE.md).
+Step-by-step installation of FlowWorklist in production. Follow the sections in order.
 
-## Deployment model
+## 1. Before you start
 
-Run one supervised management process. When `runtime.autostart_services` is enabled, that process starts and monitors MWL and, when configured, MPPS. Do not simultaneously configure separate supervisors for the same child services.
+Collect this information first:
 
-```text
-Process supervisor
-  |
-  +-- FlowWorklist management app (127.0.0.1:5000)
-        |
-        +-- MWL SCP (configured server host/port)
-        +-- MPPS SCP (when enabled and start_with_worklist=true)
-```
+| Item | Example | Notes |
+|---|---|---|
+| Server that will run FlowWorklist | `pacs-gw01`, `10.0.0.20` | Windows or Linux x64, fixed IP |
+| Worklist AE title and port | `FLOWMWL`, `11112` | Configured on every modality |
+| Database type and DSN | `oracle`, `dbhost:1521/ORCL` | PostgreSQL/MySQL: `HOST:PORT/DBNAME` |
+| Database account | `mwl_reader` | Read-only for MWL; see [MPPS](#7-optional-mpps) for writes |
+| Worklist SQL query | — | Must return 17 columns in a fixed order: [SQL query guide](SQL_QUERY_GUIDE.md) |
+| Modality IP addresses | `10.0.5.0/24` | Used in the firewall rule |
 
-## Production configuration
+Network access required:
 
-Create `config.json` from `config.example.json`. Use the web interface to edit it or manage it as a protected deployment file.
+| From | To | Port | Purpose |
+|---|---|---|---|
+| Modalities | FlowWorklist | worklist port (`11112`) | C-ECHO / C-FIND |
+| Modalities | FlowWorklist | MPPS port (`4101`), if enabled | N-CREATE / N-SET |
+| FlowWorklist | Database | database port | Worklist query, MPPS SQL actions |
+| FlowWorklist | API endpoint | HTTPS, if used | MPPS API actions |
+| Administrators | FlowWorklist | `5000` (localhost only by default) | Web interface |
 
-```json
-{
-  "server": {
-    "aet": "FLOWMWL",
-    "host": "0.0.0.0",
-    "port": 11112,
-    "client_aet": "MODALITY_AE"
-  },
-  "database": {
-    "type": "postgres",
-    "user": "<DB_USER>",
-    "password": "<DB_PASSWORD>",
-    "dsn": "<DB_HOST>:5432/<DB_NAME>",
-    "oracle_client_lib_dir": "",
-    "query": "SELECT ..."
-  },
-  "ui": { "language": "en" },
-  "runtime": {
-    "autostart_services": true,
-    "ui_host": "127.0.0.1",
-    "ui_port": 5000,
-    "debug": false
-  },
-  "mpps": {
-    "enabled": true,
-    "start_with_worklist": true
-  },
-  "dicom_printer": { "enabled": false }
-}
-```
+## 2. Install
 
-Keep the UI on localhost unless an authenticated TLS reverse proxy is required. Restrict database privileges to the MWL query and to the exact statements required by enabled MPPS SQL actions.
+Download the package from the [latest release](https://github.com/bjmvictor/FlowWorklist/releases/latest) and check it against `SHA256SUMS.txt` (`Get-FileHash <file>` on Windows, `sha256sum <file>` on Linux).
 
-## Windows release installer
+### Windows: installer (recommended)
 
-Use `FlowWorklist-Setup-VERSION-Windows-x64.exe` for normal production installation. It installs immutable binaries under `C:\Program Files\FlowWorklist`, stores writable site data under `C:\ProgramData\FlowWorklist`, and registers the automatically started `FlowWorklist` Windows service through the bundled WinSW wrapper.
+1. Run `FlowWorklist-Setup-X.Y.Z-Windows-x64.exe` as administrator.
+2. The installer:
+   - installs the program in `C:\Program Files\FlowWorklist`;
+   - stores configuration, logs and MPPS actions in `C:\ProgramData\FlowWorklist`;
+   - registers the **FlowWorklist** Windows service (automatic start, restarts on failure);
+   - adds the **Open FlowWorklist** shortcut to the Start menu.
+3. Open the firewall for the modalities (adjust port and addresses):
 
-The service runs the management interface through Waitress and sets `FLOWWORKLIST_AUTOSTART_SERVICES=1`, allowing the management process to supervise MWL and MPPS. Use the Start menu shortcut to open `http://127.0.0.1:5000`.
+   ```powershell
+   New-NetFirewallRule -DisplayName "FlowWorklist MWL" -Direction Inbound -Protocol TCP -LocalPort 11112 -RemoteAddress 10.0.5.0/24 -Action Allow
+   # Only if MPPS is enabled:
+   New-NetFirewallRule -DisplayName "FlowWorklist MPPS" -Direction Inbound -Protocol TCP -LocalPort 4101 -RemoteAddress 10.0.5.0/24 -Action Allow
+   ```
 
-Release packages include the Oracle Thin, PostgreSQL, and MySQL Python drivers. Do not install or remove packages inside an installed release.
+### Windows: portable
 
-## Windows source deployment
+Extract `FlowWorklist-Portable-X.Y.Z-Windows-x64.zip` to a writable folder and run `FlowWorklist.exe`. Configuration and logs stay in the `data` folder next to it. It runs only while you are logged in, so use the installer for production.
 
-Use a dedicated service account with read access to the application, execute access to Python, modify access to runtime/log directories, and only the required database/network permissions.
-
-```powershell
-nssm install FlowWorklist "C:\FlowWorklist\.venv\Scripts\python.exe" "C:\FlowWorklist\webui\app.py"
-nssm set FlowWorklist AppDirectory "C:\FlowWorklist"
-nssm set FlowWorklist Start SERVICE_AUTO_START
-nssm set FlowWorklist AppExit Default Restart
-nssm set FlowWorklist AppRestartDelay 5000
-nssm set FlowWorklist AppStdout "C:\FlowWorklist\service_logs\nssm-stdout.log"
-nssm set FlowWorklist AppStderr "C:\FlowWorklist\service_logs\nssm-stderr.log"
-nssm start FlowWorklist
-nssm status FlowWorklist
-```
-
-Do not point NSSM directly at `mwl_service.py` when the management app owns automatic service startup.
-
-## Linux release with systemd
-
-Extract the Linux portable archive and run `sudo ./install-service.sh`. The installer copies the bundle to `/opt/flowworklist`, creates the non-login `flowworklist` account, stores writable data under `/var/lib/flowworklist`, and enables `flowworklist.service`.
-
-## Linux source deployment with systemd
-
-Create a dedicated user and install the application under a controlled directory such as `/opt/flowworklist`.
-
-```ini
-[Unit]
-Description=FlowWorklist
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=flowworklist
-Group=flowworklist
-WorkingDirectory=/opt/flowworklist
-ExecStart=/opt/flowworklist/.venv/bin/python /opt/flowworklist/webui/app.py
-Restart=on-failure
-RestartSec=5
-NoNewPrivileges=true
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
-```
+### Linux
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now flowworklist
-sudo systemctl status flowworklist
+tar -xzf FlowWorklist-Portable-X.Y.Z-Linux-x64.tar.gz
+cd FlowWorklist
+sudo ./install-service.sh
 ```
 
-Validate database drivers and DICOM networking on the target Linux distribution before production use.
+This installs the program in `/opt/flowworklist`, creates the `flowworklist` system user, stores data in `/var/lib/flowworklist` and enables the `flowworklist` systemd service. Open the worklist port in your firewall (`firewalld`, `ufw`, …) for the modality network.
 
-## Network policy
+To try it without installing, run `./FlowWorklist` in the extracted folder (data stays in `./data`).
 
-Allow only the connections required by the deployment:
+## 3. Configure
 
-| Source | Destination | Purpose |
+Open `http://127.0.0.1:5000` on the server (Start menu shortcut on Windows).
+
+1. **Config → DICOM server**: AE title, port (`11112` is a good default; ports below 1024 need administrator rights on Linux) and bind address (`0.0.0.0` = all interfaces).
+2. **Config → Database**: type, user, password, DSN and the worklist query. For Oracle databases that require *thick mode* (error `DPY-3015`), install the Oracle Instant Client and set its folder in *Oracle client lib dir*.
+3. Save.
+
+All settings live in `config.json` in the data folder; the [configuration reference](wiki/Configuration.md) lists every option. Restrict access to that file: it contains the database password.
+
+## 4. Test
+
+On the **Tests** page, run in this order and fix each failure before moving on:
+
+1. **Database**: connection and credentials.
+2. **C-ECHO**: the DICOM port answers.
+3. **Worklist**: the query runs and returns 17 columns per row.
+4. **C-FIND**: a full worklist query, as a modality would do it.
+
+## 5. Start
+
+Click **Start** on the **Home** page. From now on FlowWorklist manages the worklist by itself:
+
+- **At boot**, the service starts the web interface, which starts the worklist (and MPPS, if enabled). An incomplete configuration is skipped with a warning in the log, so a fresh install always opens for setup.
+- **If the worklist crashes**, it is restarted within 30 seconds; repeated failures (database down, port in use) are retried with increasing intervals up to 10 minutes.
+- **If you stop it** (web interface or CLI), the crash watchdog leaves it stopped until you start it again or the server reboots.
+
+These behaviours are controlled by `runtime.autostart_services` and `runtime.watchdog_interval_seconds`.
+
+## 6. Connect the modalities
+
+On each modality, add a worklist provider with the FlowWorklist **IP**, **port** and **AE title**, then run a worklist query from the modality console. Check that patient name, ID, accession number, date/time and modality are correct for a few real exams.
+
+Worklist results are shared for `database.cache_seconds` (default 10 s) to protect the database when many modalities query at once; a newly scheduled exam may take up to that long to appear.
+
+## 7. Optional: MPPS
+
+MPPS lets FlowWorklist react when a modality starts or finishes an exam (for example, update the exam status in the RIS).
+
+1. **MPPS** page: enable MPPS, set its AE title and port, save, and start it.
+2. On the modality, configure the MPPS destination (IP, port, AE title).
+3. First run it **without actions** and confirm on the Logs page that N-CREATE/N-SET are received.
+4. Create an action: choose the events (N-CREATE, N-SET), the statuses (e.g. `COMPLETED`) and what to do (API call, SQL, or both). Use placeholders such as `:AccessionNumber` or `{{AccessionNumber}}`; values are escaped automatically.
+5. Test against a non-production API/database first. Modalities can resend messages, so actions must be safe to run twice.
+
+SQL actions need write permission: grant the database account only the exact `UPDATE` it needs. Turn **Debug output** off after validation; it logs patient data.
+
+## 8. Go-live checklist
+
+- [ ] Database, C-ECHO, Worklist and C-FIND tests pass with the production account.
+- [ ] Real modalities receive correct worklist entries.
+- [ ] Firewall allows only the modality network on the DICOM ports.
+- [ ] Web interface reachable only from the server (or through an authenticated HTTPS proxy).
+- [ ] MPPS (if used): events received, each action runs only for its events/statuses, debug output off.
+- [ ] After a server reboot, the worklist comes back by itself.
+- [ ] `config.json` and `mpps-actions/` are backed up.
+
+## Update
+
+1. Back up `config.json` and `mpps-actions/` (see below) and read the release notes.
+2. **Windows installer**: run the new installer over the existing one. **Linux**: extract the new package and run `sudo ./install-service.sh` again. **Portable**: replace the program files, keep the `data` folder.
+3. Repeat the tests of step 4.
+
+Configuration, actions and logs are kept; only the program files are replaced.
+
+## Backup and restore
+
+| Back up | Location (Windows installer) | Location (Linux service) |
 |---|---|---|
-| approved modalities | MWL host and configured port | C-ECHO and C-FIND |
-| approved modalities | MPPS host and configured port | N-CREATE and N-SET |
-| FlowWorklist host | database DSN | MWL query and configured MPPS SQL actions |
-| FlowWorklist host | approved API endpoints | configured MPPS API actions |
-| administrators or reverse proxy | UI localhost port | management |
+| `config.json` | `C:\ProgramData\FlowWorklist` | `/var/lib/flowworklist` |
+| `mpps-actions/` | `C:\ProgramData\FlowWorklist\mpps-actions` | `/var/lib/flowworklist/mpps-actions` |
 
-Do not expose the Flask development server directly to untrusted networks. If remote administration is required, place it behind an authenticated TLS reverse proxy and host firewall.
+Encrypt the backup (it contains the database password). Logs, `instances/` (locks) and temporary files do not need backup. To restore, install the same version, stop the service, copy both items back and start the service.
 
-## MPPS action safety
+## Uninstall
 
-MPPS actions can modify downstream systems.
+- **Windows**: *Settings → Apps → FlowWorklist → Uninstall*. The service is removed; `C:\ProgramData\FlowWorklist` is kept for recovery and can be deleted manually.
+- **Linux**: `sudo systemctl disable --now flowworklist && sudo rm -rf /opt/flowworklist /etc/systemd/system/flowworklist.service && sudo systemctl daemon-reload`. Remove `/var/lib/flowworklist` and the `flowworklist` user if no longer needed.
 
-1. Start with MPPS enabled and no actions to verify receipt.
-2. Use the test payload and debug output only in a controlled test environment.
-3. Add explicit event filters for N-CREATE or N-SET.
-4. Add explicit status filters where appropriate.
-5. Test API and SQL actions against non-production targets.
-6. Confirm idempotency because modalities may retry DICOM messages.
-7. Disable debug payload logging before go-live if it may contain patient data.
+## Running from source (advanced)
 
-## Validation
+Use the release packages whenever possible. For a source deployment (Python 3.10+):
 
-Before go-live:
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt   # Windows: .venv\Scripts\pip
+```
 
-- load every management page and verify there are no server or browser errors;
-- confirm the selected database driver and database test;
-- validate all 17 query columns with production-like data;
-- run C-ECHO and C-FIND from an approved modality;
-- verify MWL filtering by patient, accession number, date, and modality as applicable;
-- send MPPS N-CREATE and N-SET and verify DICOM success responses;
-- prove that unmatched MPPS actions are skipped and matched actions run once as designed;
-- restart the process and reboot the host;
-- confirm log rotation, monitoring, backup, and restore procedures.
+Run `webui/app.py` with the virtual environment's Python under a service manager (systemd, or NSSM on Windows), with the project folder as working directory. Point the service manager **only** at `webui/app.py`: it starts and supervises the worklist and MPPS itself, so do not register `mwl_service.py` or `mpps_service.py` as separate services. In source mode, `config.json` and the logs are stored in the project folder unless `FLOWWORKLIST_DATA_DIR` is set.
 
-## Monitoring and logs
-
-- `logs/`: management application logs;
-- `service_logs/`: MWL, MPPS, print, and supervisor output;
-- `.\flow.ps1 status` or `python flow.py status`: current process state;
-- `http://127.0.0.1:5000/status`: management status endpoint.
-
-Alert on repeated process restarts, database failures, DICOM association failures, MPPS action failures, and disk growth.
-
-## Backup and recovery
-
-Back up:
-
-- `config.json`;
-- `mpps-actions/`;
-- any local print configuration needed by the site;
-- supervisor configuration and service-account documentation.
-
-Exclude credentials and clinical data from general-purpose source repositories. Test restoration on a non-production host.
-
-## Upgrade procedure
-
-1. Back up configuration and action definitions.
-2. Review `CHANGELOG.md`.
-3. Stop the supervisor.
-4. For an installed release, run the newer installer over the existing version. For a source deployment, deploy the new code and update the virtual environment with `pip install -r requirements.txt`.
-5. Run syntax, database, and DICOM tests.
-6. Start the supervisor and verify MWL and MPPS state.
-7. Keep a tested rollback package until acceptance is complete.
-
-## Troubleshooting
-
-Use [Operations and Troubleshooting](wiki/Operations-and-Troubleshooting.md) for common failures. For production incidents, preserve the relevant logs and configuration metadata without copying credentials or patient data into tickets.
+Next: [Operations and troubleshooting](wiki/Operations-and-Troubleshooting.md).

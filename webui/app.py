@@ -2,9 +2,6 @@ from flask import Flask, render_template, redirect, url_for, request, jsonify
 import shutil
 from pathlib import Path
 import subprocess
-import sys
-from pathlib import Path
-import subprocess
 import socket
 import sys
 import json
@@ -35,6 +32,8 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 import flow as manager
+import flowworklist_db
+from flowworklist_utils import to_bool as _to_bool
 from mpps_actions import (
     merge_mpps_config,
     execute_mpps_actions,
@@ -117,14 +116,6 @@ def log_action(action, details="", user_ip=None):
         # Outside request context
         user_ip = "system"
     app_logger.info(f"[{user_ip}] {action} | {details}")
-
-
-def _to_bool(value, default=False):
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return default
-    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 def _to_int(value, default):
@@ -849,11 +840,16 @@ def config():
         if config_data["database"]["type"] == "oracle":
             if oracle_client_dir:
                 client_path = Path(oracle_client_dir).expanduser()
-                if not client_path.is_dir() or not (client_path / "oci.dll").is_file():
+                # Instant Client ships oci.dll on Windows and libclntsh.so* on Linux.
+                client_lib = "oci.dll" if os.name == "nt" else "libclntsh.so"
+                has_client_lib = client_path.is_dir() and (
+                    (client_path / "oci.dll").is_file() if os.name == "nt" else any(client_path.glob("libclntsh.so*"))
+                )
+                if not has_client_lib:
                     log_action("Config save failed", f"Invalid Oracle Client directory: {oracle_client_dir}")
                     return redirect(url_for(
                         'config',
-                        notice='Invalid Oracle Client directory. Select a folder that directly contains oci.dll.',
+                        notice=f'Invalid Oracle Client directory. Select a folder that directly contains {client_lib}.',
                         status='error',
                     ))
             config_data["database"]["oracle_client_lib_dir"] = oracle_client_dir
@@ -1300,160 +1296,50 @@ def test_status():
 
 @app.route('/test/db', methods=['POST'])
 def test_db():
-    """Test database connectivity"""
+    """Test database connectivity using the same code path as MWL and MPPS."""
     log_action("Test: Database", "Running database connectivity test")
+    cfg_path = ROOT / "config.json"
+    if not cfg_path.exists():
+        return jsonify({'ok': False, 'message': 'Configuration file not found', 'error': 'config.json missing'})
     try:
-        # Read config.json directly
-        cfg_path = ROOT / "config.json"
-        if not cfg_path.exists():
-            return jsonify({
-                'ok': False,
-                'message': 'Configuration file not found',
-                'error': 'config.json missing'
-            })
-        
-        try:
-            cfg = json.loads(cfg_path.read_text())
-        except:
-            cfg = {}
-        
-        db_cfg = cfg.get('database', {})
-        dsn = db_cfg.get('dsn', '')
-        user = db_cfg.get('user', '')
-        pwd = db_cfg.get('password', '')
-        db_type = (db_cfg.get('type') or 'oracle').lower()
-        
-        if not all([dsn, user, pwd]):
-            return jsonify({
-                'ok': False,
-                'message': 'Database credentials not configured in config.json',
-                'error': f'Missing: {"DSN" if not dsn else ""} {"USER" if not user else ""} {"PASSWORD" if not pwd else ""}'.strip()
-            })
-        
-        # Helpers to parse DSN in format IP:PORT/DB
-        def parse_dsn_ip_port_db(dsn_str):
-            try:
-                host_part, dbname = dsn_str.split('/', 1)
-                host, port = host_part.split(':', 1)
-                return host.strip(), int(port), dbname.strip()
-            except Exception:
-                return None, None, None
-
-        # Attempt connection based on database type
-        try:
-            if db_type == 'oracle':
-                # Prefer modern python-oracledb; fallback to cx_Oracle.
-                oracle_driver = None
-                driver_name = ''
-                try:
-                    import oracledb  # type: ignore
-                    oracle_driver = oracledb
-                    driver_name = 'oracledb'
-                except ImportError:
-                    try:
-                        import cx_Oracle  # type: ignore
-                        oracle_driver = cx_Oracle
-                        driver_name = 'cx_Oracle'
-                    except ImportError:
-                        return jsonify({
-                            'ok': False,
-                            'message': 'No Oracle driver available',
-                            'error': 'Install python-oracledb or cx_Oracle'
-                        })
-
-                # Connect with detected Oracle driver.
-                if driver_name == 'oracledb':
-                    try:
-                        conn = oracle_driver.connect(user=user, password=pwd, dsn=dsn)
-                    except Exception as e:
-                        if 'DPY-3015' not in str(e):
-                            raise
-                        lib_dir = (db_cfg.get('oracle_client_lib_dir') or os.environ.get('ORACLE_CLIENT_LIB_DIR') or '').strip()
-                        if not lib_dir:
-                            return jsonify({
-                                'ok': False,
-                                'message': 'Oracle thin mode is not compatible with current password verifier',
-                                'error': "DPY-3015. Configure database.oracle_client_lib_dir or ORACLE_CLIENT_LIB_DIR"
-                            })
-                        try:
-                            oracle_driver.init_oracle_client(lib_dir=lib_dir)
-                        except Exception as init_err:
-                            init_msg = str(init_err).lower()
-                            if 'already initialized' not in init_msg:
-                                return jsonify({
-                                    'ok': False,
-                                    'message': 'Failed to initialize Oracle thick mode',
-                                    'error': str(init_err)
-                                })
-                        conn = oracle_driver.connect(user=user, password=pwd, dsn=dsn)
-                else:
-                    conn = oracle_driver.connect(user=user, password=pwd, dsn=dsn)
-                test_sql = "SELECT 1 FROM dual"
-
-            elif db_type == 'postgres':
-                try:
-                    import psycopg2
-                except ImportError:
-                    return jsonify({
-                        'ok': False,
-                        'message': 'PostgreSQL driver not installed',
-                        'error': 'Install psycopg2 or psycopg2-binary'
-                    })
-                host, port, dbname = parse_dsn_ip_port_db(dsn)
-                if not host:
-                    return jsonify({'ok': False, 'message': 'Invalid DSN format for PostgreSQL. Expected IP:PORT/DB'})
-                # Set connection timeout
-                conn = psycopg2.connect(host=host, port=port, dbname=dbname, user=user, password=pwd, connect_timeout=10)
-                driver_name = 'psycopg2'
-                test_sql = "SELECT 1"
-
-            elif db_type == 'mysql':
-                try:
-                    import pymysql
-                except ImportError:
-                    return jsonify({
-                        'ok': False,
-                        'message': 'MySQL driver not installed',
-                        'error': 'Install PyMySQL or mysqlclient',
-                        'canInstall': True
-                    }), 400
-                host, port, dbname = parse_dsn_ip_port_db(dsn)
-                if not host:
-                    return jsonify({'ok': False, 'message': 'Invalid DSN format for MySQL. Expected IP:PORT/DB'})
-                # Set connection timeout
-                conn = pymysql.connect(host=host, port=port, user=user, password=pwd, database=dbname, connect_timeout=10)
-                driver_name = 'PyMySQL'
-                test_sql = "SELECT 1"
-
-            else:
-                return jsonify({'ok': False, 'message': f'Unsupported database type: {db_type}'})
-
-            # Execute a simple test query
-            cursor = conn.cursor()
-            cursor.execute(test_sql)
-            _ = cursor.fetchone()
-            cursor.close()
-            conn.close()
-
-            log_action("Test: DB passed", f"Connected to {db_type} database using {driver_name}")
-            return jsonify({
-                'ok': True,
-                'message': f'Database connection successful using {driver_name}',
-                'details': {'driver': driver_name, 'dsn': dsn, 'user': user, 'type': db_type}
-            })
-        except Exception as conn_err:
-            log_action("Test: DB failed", f"Connection error: {str(conn_err)}")
-            return jsonify({
-                'ok': False,
-                'message': f'Database connection failed: {str(conn_err)}',
-                'error': str(conn_err)
-            })
+        cfg = json.loads(cfg_path.read_text(encoding='utf-8'))
     except Exception as e:
+        return jsonify({'ok': False, 'message': 'config.json is not valid JSON', 'error': str(e)})
+
+    db_cfg = cfg.get('database') if isinstance(cfg.get('database'), dict) else {}
+    db_type = flowworklist_db.normalize_db_type(db_cfg.get('type'))
+    missing = flowworklist_db.missing_fields(db_cfg)
+    if missing:
         return jsonify({
             'ok': False,
-            'message': f'Error testing database: {str(e)}',
-            'error': str(e)
+            'message': 'Database credentials not configured in config.json',
+            'error': f"Missing: {', '.join(missing)}",
         })
+
+    conn = None
+    try:
+        driver_name, conn = flowworklist_db.connect(db_cfg)
+        cursor = conn.cursor()
+        try:
+            cursor.execute(flowworklist_db.ping_sql(db_type))
+            cursor.fetchone()
+        finally:
+            cursor.close()
+    except ImportError as e:
+        log_action("Test: DB failed", f"Driver missing for {db_type}: {e}")
+        return jsonify({'ok': False, 'message': f'{db_type} driver not installed', 'error': str(e), 'canInstall': True})
+    except Exception as e:
+        log_action("Test: DB failed", f"Connection error: {e}")
+        return jsonify({'ok': False, 'message': f'Database connection failed: {e}', 'error': str(e)})
+    finally:
+        flowworklist_db.close_quietly(conn)
+
+    log_action("Test: DB passed", f"Connected to {db_type} database using {driver_name}")
+    return jsonify({
+        'ok': True,
+        'message': f'Database connection successful using {driver_name}',
+        'details': {'driver': driver_name, 'dsn': db_cfg.get('dsn'), 'user': db_cfg.get('user'), 'type': db_type},
+    })
 
 
 @app.route('/install-driver', methods=['POST'])
@@ -1812,7 +1698,7 @@ def test_find():
                     assoc.release()
                     return jsonify({
                         'ok': True,
-                        'message': f'DICOM C-FIND association established',
+                        'message': 'DICOM C-FIND association established',
                         'details': {'host': host, 'port': port, 'aet': aet}
                     })
                 else:
@@ -2080,6 +1966,89 @@ def service_scan_kill_others():
         return jsonify({'ok': False, 'msg': f'Unhandled error: {e}'}), 500
 
 
+def _worklist_autostart_blockers(cfg: dict) -> list:
+    """Settings that must be filled before MWL can start (it exits without a DB)."""
+    db_cfg = cfg.get("database") if isinstance(cfg.get("database"), dict) else {}
+    return [f"database.{name}" for name in flowworklist_db.missing_fields(db_cfg, require_query=True)]
+
+
+def autostart_services(cfg_path: Path) -> None:
+    """Start MWL when the management UI boots (MWL starts MPPS/printer as configured).
+
+    Without this, the worklist only came up after someone opened the UI and
+    clicked Start. A not-yet-configured install is skipped with a log entry
+    instead of spawning an MWL process that would die immediately.
+    """
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
+    except Exception as exc:
+        app_logger.error("Service autostart skipped: could not read %s: %s", cfg_path, exc)
+        return
+
+    blockers = _worklist_autostart_blockers(cfg)
+    if blockers:
+        app_logger.warning(
+            "Service autostart skipped: configuration incomplete (%s). "
+            "Configure it in the web UI and start the service there.",
+            ", ".join(blockers),
+        )
+        return
+
+    try:
+        result = manager.startservice(config_path=str(cfg_path))
+    except Exception as exc:
+        app_logger.exception("Service autostart failed: %s", exc)
+        return
+
+    if result.get("ok"):
+        app_logger.info("Service autostart: %s", result.get("msg"))
+        if result.get("warning"):
+            app_logger.warning("Service autostart: %s", result["warning"])
+    elif result.get("error_type") == "already_running":
+        app_logger.info("Service autostart: %s", result.get("msg"))
+    else:
+        app_logger.error("Service autostart failed: %s", result.get("error_detail") or result.get("msg"))
+
+
+WATCHDOG_MAX_BACKOFF_SECONDS = 600
+
+
+def service_watchdog(cfg_path: Path, interval: float) -> None:
+    """Restart MWL/MPPS if their process dies while they should be running.
+
+    Services stopped on purpose (UI, CLI or scan-kill) are left alone: the
+    decision comes from manager.watchdog_tick(), which reads the persisted
+    desired state. Failed restarts back off exponentially (DB down, port busy).
+    """
+    failures = 0
+    delay = interval
+    while True:
+        time.sleep(delay)
+        try:
+            attempts = manager.watchdog_tick(config_path=str(cfg_path))
+        except Exception as exc:
+            app_logger.exception("Watchdog check failed: %s", exc)
+            attempts = [{"component": "watchdog", "ok": False}]
+
+        failed = False
+        for attempt in attempts:
+            component = attempt.get("component", "?")
+            if attempt.get("ok") or attempt.get("error_type") == "already_running":
+                app_logger.warning("Watchdog: %s was not running and has been restarted: %s", component, attempt.get("msg"))
+            else:
+                failed = True
+                app_logger.error("Watchdog: %s is down and could not be restarted: %s",
+                                 component, attempt.get("error_detail") or attempt.get("msg"))
+
+        if failed:
+            failures += 1
+            delay = min(interval * (2 ** failures), WATCHDOG_MAX_BACKOFF_SECONDS)
+            app_logger.info("Watchdog: next restart attempt in %.0fs", delay)
+        else:
+            failures = 0
+            delay = interval
+
+
 if __name__ == '__main__':
     cfg_path = ROOT / "config.json"
     cfg = {}
@@ -2089,16 +2058,30 @@ if __name__ == '__main__':
         app_logger.error("Could not read config.json during startup: %s", exc)
 
     runtime_cfg = cfg.get("runtime") if isinstance(cfg.get("runtime"), dict) else {}
+    # Default ON: starting the management UI also starts the worklist.
+    # Disable with runtime.autostart_services=false or FLOWWORKLIST_AUTOSTART_SERVICES=0.
     autostart = _to_bool(
         os.environ.get("FLOWWORKLIST_AUTOSTART_SERVICES"),
-        _to_bool(runtime_cfg.get("autostart_services"), False),
+        _to_bool(runtime_cfg.get("autostart_services"), True),
     )
     if autostart:
-        result = manager.startservice(config_path=str(cfg_path))
-        if not result.get("ok") and result.get("error_type") != "already_running":
-            app_logger.error("Automatic service startup failed: %s", result.get("msg"))
+        # Background thread: the UI must be reachable even if the DB is slow or down.
+        threading.Thread(target=autostart_services, args=(cfg_path,), name="service-autostart", daemon=True).start()
+    else:
+        app_logger.info("Service autostart disabled; start the worklist from the web UI.")
 
-    host = os.environ.get("FLOWWORKLIST_UI_HOST", str(runtime_cfg.get("ui_host", "127.0.0.1")))
+    # Watchdog: revive MWL/MPPS that crash while they should be running.
+    # runtime.watchdog_interval_seconds (or FLOWWORKLIST_WATCHDOG_INTERVAL) <= 0 disables it.
+    watchdog_interval = _to_int(
+        os.environ.get("FLOWWORKLIST_WATCHDOG_INTERVAL", runtime_cfg.get("watchdog_interval_seconds", 30)), 30
+    )
+    if watchdog_interval > 0:
+        threading.Thread(target=service_watchdog, args=(cfg_path, float(watchdog_interval)),
+                         name="service-watchdog", daemon=True).start()
+    else:
+        app_logger.info("Service watchdog disabled.")
+
+    host =os.environ.get("FLOWWORKLIST_UI_HOST", str(runtime_cfg.get("ui_host", "127.0.0.1")))
     port = _to_int(os.environ.get("FLOWWORKLIST_UI_PORT", runtime_cfg.get("ui_port", 5000)), 5000)
     debug = _to_bool(os.environ.get("FLOWWORKLIST_DEBUG"), _to_bool(runtime_cfg.get("debug"), False))
     if debug:

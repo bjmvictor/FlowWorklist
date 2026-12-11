@@ -1,5 +1,5 @@
-# Production service on Windows
+# Windows service
 
-The release installer uses the bundled WinSW wrapper to register and automatically restart the `FlowWorklist` Windows service. Manual NSSM setup remains documented only for source deployments.
+The Windows installer registers the **FlowWorklist** service itself; NSSM is not needed.
 
-Run one supervised management process and let it own MWL/MPPS startup. Do not register duplicate child services separately. See [Production Deployment](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/DEPLOYMENT.md#windows-release-installer) for the maintained installation, data paths, recovery settings, and validation checklist.
+For a source deployment under NSSM, point the service only at `webui\app.py` with the virtual environment's Python and the project folder as working directory. The web interface starts and supervises the worklist and MPPS; do not register `mwl_service.py` or `mpps_service.py` as separate services. See [Running from source](https://github.com/bjmvictor/FlowWorklist/blob/main/docs/DEPLOYMENT.md#running-from-source-advanced).

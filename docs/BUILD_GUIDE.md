@@ -55,12 +55,20 @@ Extract the generated archive and run `./FlowWorklist`. To install it under `/op
 
 ## Automated releases
 
-The `Build release packages` GitHub Actions workflow builds both platforms. A manual run stores build artifacts. Pushing a signed or annotated `vX.Y.Z` tag additionally creates a GitHub Release and publishes checksums.
+Publishing a GitHub Release builds and attaches all packages automatically (workflow `.github/workflows/build-release.yml`):
 
-```bash
-git tag -a v1.0.0 -m "FlowWorklist 1.0.0"
-git push origin v1.0.0
-```
+1. Update `CHANGELOG.md` and merge it into `main`.
+2. Create the release, either on GitHub (**Releases → Draft a new release**, new tag `vX.Y.Z`, **Publish release**) or from the command line:
+
+   ```bash
+   gh release create v1.2.0 --target main --title "FlowWorklist 1.2.0" --generate-notes
+   ```
+
+3. The workflow builds on Windows and Linux runners (about 10–15 minutes) and attaches the installer, both portable packages and `SHA256SUMS.txt` to that release. Progress is shown under **Actions → Build release packages**.
+
+The version inside the packages is the tag without the leading `v`. If a build fails, fix the cause and use **Re-run jobs** on the failed run; files are replaced on upload, so re-running is safe.
+
+To test the packaging without publishing, run the workflow manually (**Actions → Build release packages → Run workflow**) and download the packages from the run's artifacts.
 
 ## Required validation
 
